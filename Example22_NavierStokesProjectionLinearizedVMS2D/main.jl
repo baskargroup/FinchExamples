@@ -51,6 +51,12 @@
 #           u = (sin(2 pi x) cos(2 pi y), -cos(2 pi x) sin(2 pi y)) F(t),
 #           p = (cos(4 pi x) + cos(4 pi y)) F^2/4, F = exp(-8 pi^2 t/Re).
 #           No boundary terms; velocity and pressure errors at the end.
+#   tgv3d   3D Taylor-Green vortex in the periodic unit cube (hexahedra):
+#           u = (sin kx cos ky cos kz, -cos kx sin ky cos kz, 0), k = 2 pi.
+#           NS_RE is the usual Reynolds number U L/nu with L = 1/k (default
+#           100), so theta23 = 1/(k Re); NS_T is in units of L/U (default 10).
+#           No exact solution: kinetic energy and dissipation rate in time.
+#           Krylov solvers by default (NS_LINEAR=krylov).
 #
 # Options (environment): NS_RE, NS_NEL, NS_T, NS_DTFAC (dt = NS_DTFAC * 0.5 dx/U),
 #   NS_S (0.5), NS_BDF (2; the first step is BDF1), NS_EXTRAP (2; first step 1),
@@ -64,7 +70,8 @@
 include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
 const CASE = lowercase(get(ENV, "CDI_CASE", "cavity"))
-CASE in ("cavity", "channel", "tgv") || error("CDI_CASE must be cavity, channel or tgv")
+CASE in ("cavity", "channel", "tgv", "tgv3d") || error("CDI_CASE must be cavity, channel, tgv or tgv3d")
+const D = CASE == "tgv3d" ? 3 : 2            # space dimension
 
 const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
 const PROJ_DIR = joinpath(OUT_DIR, "finch")
@@ -79,7 +86,7 @@ envi(k, d) = parse(Int, get(ENV, k, string(d)))
 # for the Neumann condition (zero normal gradient). PD[b]: Dirichlet value of
 # the pressure correction, or nothing for zero normal gradient. U0, P0: initial
 # velocity and pressure. LX: domain length (height 1); NEL: elements per unit length.
-zerof(x, y) = 0.0
+zerof(x, y, z = 0.0) = 0.0
 const NOSLIP = (zerof, zerof)
 if CASE == "cavity"
     const RE    = envf("NS_RE", 100.0)
@@ -87,7 +94,7 @@ if CASE == "cavity"
     const T_END = envf("NS_T", 30.0)
     const LX, UREF, PERIODIC = 1.0, 1.0, false
     const BIDS = [1, 2, 3, 4]
-    const UD = Dict{Int, Any}(1 => NOSLIP, 2 => NOSLIP, 3 => NOSLIP, 4 => ((x, y) -> 1.0, zerof))
+    const UD = Dict{Int, Any}(1 => NOSLIP, 2 => NOSLIP, 3 => NOSLIP, 4 => ((x, y, z = 0.0) -> 1.0, zerof))
     const PD = Dict{Int, Any}(b => nothing for b in 1:4)
     const U0 = NOSLIP
     const P0 = zerof
@@ -97,12 +104,12 @@ elseif CASE == "channel"
     const T_END = envf("NS_T", 10.0)
     const LX, UREF, PERIODIC = 4.0, 1.0, false
     const BIDS = [1, 2, 3, 4]
-    poiseuille(x, y) = 4 * y * (1 - y)
+    poiseuille(x, y, z = 0.0) = 4 * y * (1 - y)
     const UD = Dict{Int, Any}(1 => (poiseuille, zerof), 2 => nothing, 3 => NOSLIP, 4 => NOSLIP)
     const PD = Dict{Int, Any}(1 => nothing, 2 => 0.0, 3 => nothing, 4 => nothing)
     const U0 = NOSLIP                         # from rest
     const P0 = zerof
-else
+elseif CASE == "tgv"
     const RE    = envf("NS_RE", 100.0)
     const NEL   = envi("NS_NEL", 32)
     const T_END = envf("NS_T", 1.0)
@@ -111,8 +118,21 @@ else
     const UD = Dict{Int, Any}()
     const PD = Dict{Int, Any}()
     tgv_F(t) = exp(-8 * pi^2 * t / RE)
-    const U0 = ((x, y) -> sin(2pi * x) * cos(2pi * y), (x, y) -> -cos(2pi * x) * sin(2pi * y))
-    const P0 = (x, y) -> 0.25 * (cos(4pi * x) + cos(4pi * y))
+    const U0 = ((x, y, z = 0.0) -> sin(2pi * x) * cos(2pi * y), (x, y, z = 0.0) -> -cos(2pi * x) * sin(2pi * y))
+    const P0 = (x, y, z = 0.0) -> 0.25 * (cos(4pi * x) + cos(4pi * y))
+end
+if CASE == "tgv3d"
+    const RE_TGV = envf("NS_RE", 100.0)       # U L/nu with L = 1/(2 pi)
+    const RE    = 2pi * RE_TGV                # 1/nu on the unit cube
+    const NEL   = envi("NS_NEL", 16)
+    const T_END = envf("NS_T", 10.0) / (2pi)  # NS_T in units of L/U
+    const LX, UREF, PERIODIC = 1.0, 1.0, true
+    const BIDS = Int[]
+    const UD = Dict{Int, Any}()
+    const PD = Dict{Int, Any}()
+    const U0 = ((x, y, z) -> sin(2pi * x) * cos(2pi * y) * cos(2pi * z),
+                (x, y, z) -> -cos(2pi * x) * sin(2pi * y) * cos(2pi * z), zerof)
+    const P0 = (x, y, z) -> (cos(4pi * x) + cos(4pi * y)) * (cos(4pi * z) + 2) / 16
 end
 
 const DX     = 1.0 / NEL
@@ -131,18 +151,20 @@ const BCKIND = get(ENV, "NS_BC", "nitsche"); BCKIND in ("nitsche", "strong") || 
 const VISCR  = ORDER >= 2 ? "lap" : get(ENV, "NS_VISCR", "proj")   # viscous term of R
 VISCR in ("lap", "proj", "none") || error("NS_VISCR must be proj or none")
 const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || error("NS_CONVBC must be inflow or all")
-const LINEAR = get(ENV, "NS_LINEAR", "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
+const LINEAR = get(ENV, "NS_LINEAR", D == 3 ? "krylov" : "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
 const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
 const DT     = T_END / NSTEPS
 const PINNED = all(b -> PD[b] === nothing, BIDS)      # no pressure Dirichlet boundary
 
 # ---- Finch set-up ----------------------------------------------------------------
 ctx = init_finch("nsproj2d"; verbose = false,
-                 finch_solver_kwargs(:lu; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
+                 finch_solver_kwargs(LINEAR == "lu" ? :lu : :bicgstab; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
                  target = finch_target("nsproj", PROJ_DIR))
 
-domain(2)
-if PERIODIC
+domain(D)
+if D == 3
+    mesh(MESH_HEX; elsperdim = NEL, periodic = (:x, :y, :z))
+elseif PERIODIC
     mesh(MESH_QUAD; elsperdim = NEL, periodic = (:x, :y))
 else
     m = mesh(MESH_QUAD; elsperdim = (round(Int, LX * NEL), NEL))
@@ -155,21 +177,20 @@ uo   = variable("uo";  kind = VAR_VECTOR)     # u^o
 uoo  = variable("uoo"; kind = VAR_VECTOR)     # u^oo
 a    = variable("a";   kind = VAR_VECTOR)     # convecting velocity
 ut   = variable("ut";  kind = VAR_VECTOR)     # predicted velocity u~
-ga1  = variable("ga1"; kind = VAR_VECTOR)     # projected grad(a_1)
-ga2  = variable("ga2"; kind = VAR_VECTOR)     # projected grad(a_2)
+GA   = [variable("ga$i"; kind = VAR_VECTOR) for i in 1:D]   # ga_i: projected grad(a_i)
 phat = variable("phat")                       # pressure correction
 p    = variable("p")                          # pressure (p~ of the next step)
 test_symbol("v")
 
 for w in (u, uo, uoo, a, ut)
-    initial(w, [(x, y, z, t) -> U0[1](x, y), (x, y, z, t) -> U0[2](x, y)])
+    initial(w, [(x, y, z, t) -> U0[i](x, y, z) for i in 1:D])
 end
-initial(p, (x, y, z, t) -> P0(x, y))
+initial(p, (x, y, z, t) -> P0(x, y, z))
 
 const DIRICHLET = [b for b in BIDS if UD[b] !== nothing]
 if BCKIND == "strong"
-    for b in DIRICHLET, w in (ut, u), i in 1:2
-        boundary(w[i], b, BC_DIRICHLET, (x, y, z, t) -> UD[b][i](x, y))
+    for b in DIRICHLET, w in (ut, u), i in 1:D
+        boundary(w[i], b, BC_DIRICHLET, (x, y, z, t) -> UD[b][i](x, y, z))
     end
 end
 
@@ -189,40 +210,41 @@ coefficient("b2", stepcoef( 0.0,  0.5, BDF == 2))
 coefficient("gam1", stepcoef(1.0,  2.0, EXTRAP == 2))
 coefficient("gam2", stepcoef(0.0, -1.0, EXTRAP == 2))
 for b in DIRICHLET
-    coefficient("uD$b", [(x, y, z, t) -> UD[b][1](x, y), (x, y, z, t) -> UD[b][2](x, y)])
+    coefficient("uD$b", [(x, y, z, t) -> UD[b][i](x, y, z) for i in 1:D])
 end
 
 time_interval(T_END)
-const NFRAMES = envi("NS_FRAMES", 30)
+const NFRAMES = envi("NS_FRAMES", D == 3 ? 4 : 30)
 time_stepper(STEP_EULER_IMPLICIT; Nsteps = NSTEPS, store_trajectory = true,
              snapshot_every = max(1, NSTEPS ÷ NFRAMES))
 
 # ---- weak forms ------------------------------------------------------------------
 # Index convention: grad(w)[i, j] = d w_i / d x_j
-IJ = [(i, j) for i in 1:2 for j in 1:2]
+IJ = [(i, j) for i in 1:D for j in 1:D]
 sumij(f) = "(" * join((f(i, j) for (i, j) in IJ), " + ") * ")"
-sumi(f)  = "(" * join((f(i) for i in 1:2), " + ") * ")"
+sumi(f)  = "(" * join((f(i) for i in 1:D), " + ") * ")"
+comps(f) = Tuple(f(i) for i in 1:D)
 
-const DIVV = "(grad(v)[1, 1] + grad(v)[2, 2])"
-const DIVA = "(grad(a)[1, 1] + grad(a)[2, 2])"
+const DIVV = sumi(j -> "grad(v)[$j, $j]")
+const DIVA = sumi(j -> "grad(a)[$j, $j]")
 const ALPHA  = "(th21*b0*idt)"                # alpha of the note
 const IALPHA = "(th24/$ALPHA)"                # theta24/alpha
-const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*32/(hK*hK*hK*hK), -0.5))"
+const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*$(16 * D)/(hK*hK*hK*hK), -0.5))"
 # R_i: strong residual of the momentum predictor for the predicted velocity w
 # (the unknown in the predictor, the solved field after it); p is p~ = p^o
 resid(i, w) = "(th21*idt*(b0*$w[$i] + b1*uo[$i] + b2*uoo[$i])" *
-              " + s*th22*(grad($w[$i]*a[1])[1] + grad($w[$i]*a[2])[2])" *
-              " + (1 - s)*th22*(a[1]*grad($w)[$i, 1] + a[2]*grad($w)[$i, 2])" *
+              " + s*th22*" * sumi(j -> "grad($w[$i]*a[$j])[$j]") *
+              " + (1 - s)*th22*" * sumi(j -> "a[$j]*grad($w)[$i, $j]") *
               (VISCR == "lap"  ? " - th23*lap($w[$i])" :
-               VISCR == "proj" ? " - th23*(grad(ga$i)[1, 1] + grad(ga$i)[2, 2])" : "") *
+               VISCR == "proj" ? " - th23*" * sumi(j -> "grad(ga$i)[$j, $j]") : "") *
               " + th24*grad(p)[$i])"
-const ADOTN = "(a[1]*normal[1] + a[2]*normal[2])"
-ndot(w) = "($w[1]*normal[1] + $w[2]*normal[2])"
+const ADOTN = sumi(j -> "a[$j]*normal[$j]")
+ndot(w) = sumi(j -> "$w[$j]*normal[$j]")
 nitsche = BCKIND == "nitsche"
 
 # 1b. projected gradient of the convecting velocity (viscous term of R at order 1)
-for i in 1:2
-    weak_form((ga1, ga2)[i], "dot(ga$i, v) - grad(a)[$i, 1]*v[1] - grad(a)[$i, 2]*v[2]")
+for i in 1:D
+    weak_form(GA[i], "dot(ga$i, v) - " * sumi(j -> "grad(a)[$i, $j]*v[$j]"))
 end
 
 # 2. momentum predictor (stabilized form of the note)
@@ -277,18 +299,19 @@ weak_form(u, f_u)
 
 if LINEAR == "krylov" && FINCH_TARGET == "julia"
     kry(m) = linear_solver(method = m, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
-    solves = (with(ut; linear = kry(:bicgstab)), with(phat; linear = kry(:cg)), with(u; linear = kry(:cg)))
+    solves = (ut, with(phat; linear = kry(:cg)), with(u; linear = kry(:cg)))   # ut: BiCGSTAB, the default
 else
     solves = (ut, phat, u)
 end
-step_schedule(update(uoo => ("uo[1]", "uo[2]")), update(uo => ("u[1]", "u[2]")),
-              update(a => ("gam1*uo[1] + gam2*uoo[1]", "gam1*uo[2] + gam2*uoo[2]")),
-              (VISCR == "proj" ? (ga1, ga2) : ())...,
+step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i]")),
+              update(a => comps(i -> "gam1*uo[$i] + gam2*uoo[$i]")),
+              (VISCR == "proj" ? GA : ())...,
               solves...,
               update(p => "p + phat"),
               monitor("kinetic", "0.5*dot(u, u)"),
-              monitor("div2",    "(grad(u)[1, 1] + grad(u)[2, 2])*(grad(u)[1, 1] + grad(u)[2, 2])"),
-              monitor("du2",     "(u[1] - uo[1])*(u[1] - uo[1]) + (u[2] - uo[2])*(u[2] - uo[2])"))
+              monitor("div2",    sumi(j -> "grad(u)[$j, $j]") * "*" * sumi(j -> "grad(u)[$j, $j]")),
+              monitor("du2",     sumi(i -> "(u[$i] - uo[$i])*(u[$i] - uo[$i])")),
+              monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, viscous term of R = $VISCR, linear = $LINEAR")
@@ -301,23 +324,26 @@ println("run time = ", round(time() - t0, digits = 1), " s")
 x = ctx.grid.nodes[1, :]; y = ctx.grid.nodes[2, :]; N = length(x)
 times, fields = read_snapshots(PROJ_DIR)
 check_final_time(times, T_END)
-UX = fields["u"][1:N, :]          # vector fields are component-blocked
-UY = fields["u"][N+1:2N, :]
+UC = [fields["u"][(i-1)*N+1:i*N, :] for i in 1:D]    # vector fields are component-blocked
+UX, UY = UC[1], UC[2]
 P  = fields["p"]
-write_timeseries(OUT_DIR, "ux", [x y], UX)
-write_timeseries(OUT_DIR, "uy", [x y], UY)
-write_timeseries(OUT_DIR, "p", [x y], P)
+if D == 2                                            # 3D: only the histories are written
+    write_timeseries(OUT_DIR, "ux", [x y], UX)
+    write_timeseries(OUT_DIR, "uy", [x y], UY)
+    write_timeseries(OUT_DIR, "p", [x y], P)
+end
 write_snapshot_times(OUT_DIR, times)
 
 # history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2 / dt
 mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
 t_m = mon[:, 2]
-ke, div2, du2 = mon[:, 3], mon[:, 4], mon[:, 5]
-writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
+ke, div2, du2, ens = mon[:, 3], mon[:, 4], mon[:, 5], mon[:, 6]
+# history.csv columns: t, kinetic energy, ||div u||_2, ||u - u^o||_2/dt, enstrophy (1/2 int |curl u|^2)
+writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT ens], ',')
 println("kinetic energy at the end = ", ke[end])
 println("||div u||_2 at the end = ", sqrt(div2[end]))
 println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
-println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
+println("max |u| at the end = ", maximum(sqrt.(sum(U[:, end] .^ 2 for U in UC))))
 
 if CASE == "cavity"
     # centreline profiles (nodes on x = 0.5 and y = 0.5; NEL even) against Ghia
@@ -365,5 +391,17 @@ elseif CASE == "tgv"
     println("velocity error (L2) = ", eu, ", relative ", eu / (F / sqrt(2)))
     println("velocity error (max) = ", max(maximum(abs.(UX[:, end] .- uex)), maximum(abs.(UY[:, end] .- vex))))
     println("pressure error (L2) = ", ep)
+end
+if CASE == "tgv3d"
+    # tgv3d.csv: t* = t U/L, kinetic energy / initial, dissipation rate -dE/dt* / E0 (central
+    # differences), and 2 nu enstrophy / E0 in the same units (equal for a resolved flow)
+    k = 2pi; ts = t_m .* k; e = ke ./ ke[1]
+    de = similar(e); de[1] = (e[2] - e[1]) / (ts[2] - ts[1]); de[end] = (e[end] - e[end-1]) / (ts[end] - ts[end-1])
+    for n in 2:length(e)-1; de[n] = (e[n+1] - e[n-1]) / (ts[n+1] - ts[n-1]); end
+    eps_w = 2 .* ens ./ RE ./ ke[1] ./ k
+    writedlm(joinpath(OUT_DIR, "tgv3d.csv"), [ts e -de eps_w], ',')
+    n = argmax(-de)
+    println("Re = ", RE_TGV, ": kinetic energy / initial at t* = ", ts[end], ": ", e[end])
+    println("peak dissipation rate -dE/dt* / E0 = ", -de[n], " at t* = ", ts[n], "; from the enstrophy: ", maximum(eps_w))
 end
 println(length(times), " snapshots written")
