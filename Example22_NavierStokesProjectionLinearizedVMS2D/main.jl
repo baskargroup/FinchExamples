@@ -340,7 +340,8 @@ println("run time = ", round(time() - t0, digits = 1), " s")
 # ---- output ---------------------------------------------------------------------
 x = ctx.grid.nodes[1, :]; y = ctx.grid.nodes[2, :]; N = length(x)
 times, fields = read_snapshots(PROJ_DIR)
-check_final_time(times, T_END)
+# the MLIR driver writes the snapshot time with six digits: compare at that level
+abs(times[end] - T_END) <= 1e-5 * T_END || error("the last snapshot is at t = $(times[end]), not the final time T = $T_END")
 UC = [fields["u"][(i-1)*N+1:i*N, :] for i in 1:D]    # vector fields are component-blocked
 UX, UY = UC[1], UC[2]
 P  = fields["p"]
