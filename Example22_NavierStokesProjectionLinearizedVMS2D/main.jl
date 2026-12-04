@@ -28,8 +28,13 @@
 #   - h_b of the Nitsche penalty is hK.
 #   - Finch has no tensor-vector product: the surface terms are written per
 #     component.
-#   - Linear elements: Finch has no second derivatives of an order-1 basis
-#     (they are zero on rectangles), so lap(ut) is left out of R at order 1.
+#   - Linear elements: the second derivatives of the basis are zero, so the
+#     viscous term of R would be missing and R would not vanish for the exact
+#     solution (in Poiseuille flow the pressure gradient then comes out as
+#     exact*(1 - beta_o tau/dt)). It is recovered from the convecting
+#     velocity: ga_i = L2 projection of grad(a_i), lap(u_i) ~ div(ga_i)
+#     (NS_VISCR=proj, default; none leaves the term out). At order 2 R has
+#     lap(ut) itself.
 #   - A pressure with no Dirichlet boundary (cavity) is fixed up to a constant:
 #     the term preg*phat*q, NS_PREG times the Poisson diagonal, pins it.
 #
@@ -49,7 +54,7 @@
 #
 # Options (environment): NS_RE, NS_NEL, NS_T, NS_DTFAC (dt = NS_DTFAC * 0.5 dx/U),
 #   NS_S (0.5), NS_BDF (2; the first step is BDF1), NS_EXTRAP (2; first step 1),
-#   NS_VMS (1; 0 is plain Galerkin), NS_CI (36), NS_CB (Nitsche penalty, 4),
+#   NS_ORDER (1; 2 = biquadratic, with lap(ut) in R), NS_VMS (1; 0 is plain Galerkin), NS_CI (36; 60 at order 2), NS_CB (Nitsche penalty, 4),
 #   NS_PREG (1e-6), NS_BC (nitsche; strong is for debugging only),
 #   NS_CONVBC (inflow; all puts u^D in the convective wall term on outflow too),
 #   NS_LINEAR (lu, or krylov: BiCGSTAB for ut, CG for phat and u), NS_FRAMES.
@@ -115,13 +120,16 @@ const S_CONV = envf("NS_S", 0.5)
 const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1 or 2")
 const EXTRAP = envi("NS_EXTRAP", 2); EXTRAP in (1, 2) || error("NS_EXTRAP must be 1 or 2")
 const VMS    = envf("NS_VMS", 1.0)
-const CI     = envf("NS_CI", 36.0)
+const ORDER  = envi("NS_ORDER", 1)                # element order; 2 keeps lap(ut) in R
+const CI     = envf("NS_CI", ORDER == 1 ? 36.0 : 60.0)
 const CB     = envf("NS_CB", 4.0)
 const PREG_REL = envf("NS_PREG", 1e-6)
 const BCKIND = get(ENV, "NS_BC", "nitsche"); BCKIND in ("nitsche", "strong") || error("NS_BC must be nitsche or strong")
 # convective surface term on a Dirichlet boundary: "inflow" puts u^D in it only where a.n < 0
 # (the note, section Boundary Conditions); "all" puts u^D everywhere, which leaves
 # -1/2 (a.n ut, ut) on the wall and is stable only for C_b theta23/h_b > |a.n|/2
+const VISCR  = ORDER >= 2 ? "lap" : get(ENV, "NS_VISCR", "proj")   # viscous term of R
+VISCR in ("lap", "proj", "none") || error("NS_VISCR must be proj or none")
 const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || error("NS_CONVBC must be inflow or all")
 const LINEAR = get(ENV, "NS_LINEAR", "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
 const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
@@ -140,13 +148,15 @@ else
     m = mesh(MESH_QUAD; elsperdim = (round(Int, LX * NEL), NEL))
     m.nodes[1, :] .*= LX       # the built-in mesh is the unit square: stretch it
 end
-function_space(order = 1)
+function_space(order = ORDER)
 
 u    = variable("u";   kind = VAR_VECTOR)     # velocity
 uo   = variable("uo";  kind = VAR_VECTOR)     # u^o
 uoo  = variable("uoo"; kind = VAR_VECTOR)     # u^oo
 a    = variable("a";   kind = VAR_VECTOR)     # convecting velocity
 ut   = variable("ut";  kind = VAR_VECTOR)     # predicted velocity u~
+ga1  = variable("ga1"; kind = VAR_VECTOR)     # projected grad(a_1)
+ga2  = variable("ga2"; kind = VAR_VECTOR)     # projected grad(a_2)
 phat = variable("phat")                       # pressure correction
 p    = variable("p")                          # pressure (p~ of the next step)
 test_symbol("v")
@@ -203,10 +213,17 @@ const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th
 resid(i, w) = "(th21*idt*(b0*$w[$i] + b1*uo[$i] + b2*uoo[$i])" *
               " + s*th22*(grad($w[$i]*a[1])[1] + grad($w[$i]*a[2])[2])" *
               " + (1 - s)*th22*(a[1]*grad($w)[$i, 1] + a[2]*grad($w)[$i, 2])" *
+              (VISCR == "lap"  ? " - th23*lap($w[$i])" :
+               VISCR == "proj" ? " - th23*(grad(ga$i)[1, 1] + grad(ga$i)[2, 2])" : "") *
               " + th24*grad(p)[$i])"
 const ADOTN = "(a[1]*normal[1] + a[2]*normal[2])"
 ndot(w) = "($w[1]*normal[1] + $w[2]*normal[2])"
 nitsche = BCKIND == "nitsche"
+
+# 1b. projected gradient of the convecting velocity (viscous term of R at order 1)
+for i in 1:2
+    weak_form((ga1, ga2)[i], "dot(ga$i, v) - grad(a)[$i, 1]*v[1] - grad(a)[$i, 2]*v[2]")
+end
 
 # 2. momentum predictor (stabilized form of the note)
 f_ut = "th21*idt*(b0*dot(ut, v) + b1*dot(uo, v) + b2*dot(uoo, v))" *
@@ -266,14 +283,15 @@ else
 end
 step_schedule(update(uoo => ("uo[1]", "uo[2]")), update(uo => ("u[1]", "u[2]")),
               update(a => ("gam1*uo[1] + gam2*uoo[1]", "gam1*uo[2] + gam2*uoo[2]")),
+              (VISCR == "proj" ? (ga1, ga2) : ())...,
               solves...,
               update(p => "p + phat"),
               monitor("kinetic", "0.5*dot(u, u)"),
               monitor("div2",    "(grad(u)[1, 1] + grad(u)[2, 2])*(grad(u)[1, 1] + grad(u)[2, 2])"),
               monitor("du2",     "(u[1] - uo[1])*(u[1] - uo[1]) + (u[2] - uo[2])*(u[2] - uo[2])"))
 
-println("case $CASE: Re = $RE, NEL = $NEL, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, linear = $LINEAR")
+println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, viscous term of R = $VISCR, linear = $LINEAR")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
