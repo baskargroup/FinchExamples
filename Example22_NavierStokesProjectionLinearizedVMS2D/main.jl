@@ -37,6 +37,15 @@
 #   cavity  lid-driven cavity on the unit square, lid u = (1, 0), Re = 100,
 #           from rest to the steady state; centreline velocities against
 #           Ghia, Ghia and Shin, JCP 48 (1982) 387.
+#   channel plane Poiseuille flow in [0, 4] x [0, 1], Re = 100: parabolic
+#           inflow u = (4y(1 - y), 0) and no-slip walls by Nitsche; outlet
+#           with zero normal velocity gradient (Neumann form of g_ut) and
+#           phat = 0 by Nitsche. Exact: the inflow profile everywhere and
+#           dp/dx = -8/Re.
+#   tgv     Taylor-Green vortex in the periodic unit square, Re = 100:
+#           u = (sin(2 pi x) cos(2 pi y), -cos(2 pi x) sin(2 pi y)) F(t),
+#           p = (cos(4 pi x) + cos(4 pi y)) F^2/4, F = exp(-8 pi^2 t/Re).
+#           No boundary terms; velocity and pressure errors at the end.
 #
 # Options (environment): NS_RE, NS_NEL, NS_T, NS_DTFAC (dt = NS_DTFAC * 0.5 dx/U),
 #   NS_S (0.5), NS_BDF (2; the first step is BDF1), NS_EXTRAP (2; first step 1),
@@ -50,7 +59,7 @@
 include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
 const CASE = lowercase(get(ENV, "CDI_CASE", "cavity"))
-CASE in ("cavity",) || error("CDI_CASE must be cavity")
+CASE in ("cavity", "channel", "tgv") || error("CDI_CASE must be cavity, channel or tgv")
 
 const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
 const PROJ_DIR = joinpath(OUT_DIR, "finch")
@@ -60,17 +69,45 @@ envf(k, d) = parse(Float64, get(ENV, k, string(d)))
 envi(k, d) = parse(Int, get(ENV, k, string(d)))
 
 # ---- case parameters -----------------------------------------------------------
-# UD[b]: Dirichlet velocity on boundary b (1 xmin, 2 xmax, 3 ymin, 4 ymax), or
-# nothing for the Neumann condition (zero normal gradient). PD[b]: Dirichlet
-# value of the pressure correction, or nothing for zero normal gradient.
+# BIDS: the boundaries (1 xmin, 2 xmax, 3 ymin, 4 ymax; none when periodic).
+# UD[b]: Dirichlet velocity on boundary b, two functions of (x, y), or nothing
+# for the Neumann condition (zero normal gradient). PD[b]: Dirichlet value of
+# the pressure correction, or nothing for zero normal gradient. U0, P0: initial
+# velocity and pressure. LX: domain length (height 1); NEL: elements per unit length.
+zerof(x, y) = 0.0
+const NOSLIP = (zerof, zerof)
 if CASE == "cavity"
     const RE    = envf("NS_RE", 100.0)
     const NEL   = envi("NS_NEL", 64)
     const T_END = envf("NS_T", 30.0)
-    const UREF  = 1.0
-    const UD = Dict{Int, Any}(1 => (0.0, 0.0), 2 => (0.0, 0.0), 3 => (0.0, 0.0), 4 => (1.0, 0.0))
+    const LX, UREF, PERIODIC = 1.0, 1.0, false
+    const BIDS = [1, 2, 3, 4]
+    const UD = Dict{Int, Any}(1 => NOSLIP, 2 => NOSLIP, 3 => NOSLIP, 4 => ((x, y) -> 1.0, zerof))
     const PD = Dict{Int, Any}(b => nothing for b in 1:4)
-    const U0 = (0.0, 0.0)
+    const U0 = NOSLIP
+    const P0 = zerof
+elseif CASE == "channel"
+    const RE    = envf("NS_RE", 100.0)
+    const NEL   = envi("NS_NEL", 32)
+    const T_END = envf("NS_T", 10.0)
+    const LX, UREF, PERIODIC = 4.0, 1.0, false
+    const BIDS = [1, 2, 3, 4]
+    poiseuille(x, y) = 4 * y * (1 - y)
+    const UD = Dict{Int, Any}(1 => (poiseuille, zerof), 2 => nothing, 3 => NOSLIP, 4 => NOSLIP)
+    const PD = Dict{Int, Any}(1 => nothing, 2 => 0.0, 3 => nothing, 4 => nothing)
+    const U0 = NOSLIP                         # from rest
+    const P0 = zerof
+else
+    const RE    = envf("NS_RE", 100.0)
+    const NEL   = envi("NS_NEL", 32)
+    const T_END = envf("NS_T", 1.0)
+    const LX, UREF, PERIODIC = 1.0, 1.0, true
+    const BIDS = Int[]
+    const UD = Dict{Int, Any}()
+    const PD = Dict{Int, Any}()
+    tgv_F(t) = exp(-8 * pi^2 * t / RE)
+    const U0 = ((x, y) -> sin(2pi * x) * cos(2pi * y), (x, y) -> -cos(2pi * x) * sin(2pi * y))
+    const P0 = (x, y) -> 0.25 * (cos(4pi * x) + cos(4pi * y))
 end
 
 const DX     = 1.0 / NEL
@@ -89,7 +126,7 @@ const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || e
 const LINEAR = get(ENV, "NS_LINEAR", "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
 const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
 const DT     = T_END / NSTEPS
-const PINNED = all(v -> v === nothing, values(PD))    # no pressure Dirichlet boundary
+const PINNED = all(b -> PD[b] === nothing, BIDS)      # no pressure Dirichlet boundary
 
 # ---- Finch set-up ----------------------------------------------------------------
 ctx = init_finch("nsproj2d"; verbose = false,
@@ -97,7 +134,12 @@ ctx = init_finch("nsproj2d"; verbose = false,
                  target = finch_target("nsproj", PROJ_DIR))
 
 domain(2)
-mesh(MESH_QUAD; elsperdim = NEL)
+if PERIODIC
+    mesh(MESH_QUAD; elsperdim = NEL, periodic = (:x, :y))
+else
+    m = mesh(MESH_QUAD; elsperdim = (round(Int, LX * NEL), NEL))
+    m.nodes[1, :] .*= LX       # the built-in mesh is the unit square: stretch it
+end
 function_space(order = 1)
 
 u    = variable("u";   kind = VAR_VECTOR)     # velocity
@@ -110,13 +152,14 @@ p    = variable("p")                          # pressure (p~ of the next step)
 test_symbol("v")
 
 for w in (u, uo, uoo, a, ut)
-    initial(w, [(x, y, z, t) -> U0[1], (x, y, z, t) -> U0[2]])
+    initial(w, [(x, y, z, t) -> U0[1](x, y), (x, y, z, t) -> U0[2](x, y)])
 end
+initial(p, (x, y, z, t) -> P0(x, y))
 
-const DIRICHLET = [b for b in 1:4 if UD[b] !== nothing]
+const DIRICHLET = [b for b in BIDS if UD[b] !== nothing]
 if BCKIND == "strong"
     for b in DIRICHLET, w in (ut, u), i in 1:2
-        boundary(w[i], b, BC_DIRICHLET, UD[b][i])
+        boundary(w[i], b, BC_DIRICHLET, (x, y, z, t) -> UD[b][i](x, y))
     end
 end
 
@@ -136,7 +179,7 @@ coefficient("b2", stepcoef( 0.0,  0.5, BDF == 2))
 coefficient("gam1", stepcoef(1.0,  2.0, EXTRAP == 2))
 coefficient("gam2", stepcoef(0.0, -1.0, EXTRAP == 2))
 for b in DIRICHLET
-    coefficient("uD$b", [(x, y, z, t) -> UD[b][1], (x, y, z, t) -> UD[b][2]])
+    coefficient("uD$b", [(x, y, z, t) -> UD[b][1](x, y), (x, y, z, t) -> UD[b][2](x, y)])
 end
 
 time_interval(T_END)
@@ -176,7 +219,7 @@ f_ut = "th21*idt*(b0*dot(ut, v) + b1*dot(uo, v) + b2*dot(uoo, v))" *
        " + th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*grad(v)[$i, $j]") *
        " - th24*p*$DIVV"
 # g_ut: Dirichlet (Nitsche) or Neumann (zero normal gradient) on each boundary
-for b in 1:4
+for b in BIDS
     if UD[b] === nothing
         global f_ut *= " + th22*$ADOTN*dot(ut, v)*ds($b) + th24*p*" * ndot("v") * "*ds($b)"
     elseif nitsche
@@ -196,7 +239,7 @@ weak_form(ut, f_ut)
 f_ph = "th11*$IALPHA*dot(grad(phat), grad(v)) - th11*dot(ut, grad(v))" *
        " + th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]") *
        " + preg*phat*v"
-for b in 1:4
+for b in BIDS
     global f_ph *= " + th11*" * ndot("ut") * "*v*ds($b)"
     if PD[b] !== nothing                       # Nitsche for phat = PD[b]
         global f_ph *= " - th11*$IALPHA*dot(grad(phat), normal)*v*ds($b)" *
@@ -209,7 +252,7 @@ weak_form(phat, f_ph)
 # 4. velocity correction
 f_u = "dot(u, v) - dot(ut, v) + $TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
       " - $IALPHA*phat*$DIVV"
-for b in 1:4
+for b in BIDS
     (BCKIND == "strong" && UD[b] !== nothing) && continue
     global f_u *= " + $IALPHA*phat*" * ndot("v") * "*ds($b)"
 end
@@ -229,7 +272,7 @@ step_schedule(update(uoo => ("uo[1]", "uo[2]")), update(uo => ("u[1]", "u[2]")),
               monitor("div2",    "(grad(u)[1, 1] + grad(u)[2, 2])*(grad(u)[1, 1] + grad(u)[2, 2])"),
               monitor("du2",     "(u[1] - uo[1])*(u[1] - uo[1]) + (u[2] - uo[2])*(u[2] - uo[2])"))
 
-println("case $CASE: Re = $RE, NEL = $NEL, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+println("case $CASE: Re = $RE, NEL = $NEL, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, linear = $LINEAR")
 t0 = time()
 solve()
@@ -279,5 +322,30 @@ if CASE == "cavity"
         ev = maximum(abs(interp(xl, vl, gv[k, 1]) - gv[k, 2]) for k in 2:size(gv, 1)-1)
         println("max difference from Ghia (Re = 100): u on x = 0.5: ", eu, ", v on y = 0.5: ", ev)
     end
+end
+if CASE == "channel"
+    # profile at x = 3 against 4y(1 - y); pressure along y = 0.5 against the slope -8/Re
+    k = findall(abs.(x .- 3.0) .< 1e-9); o = sortperm(y[k]); yp = y[k][o]; up = UX[k, end][o]
+    k = findall(abs.(y .- 0.5) .< 1e-9); o = sortperm(x[k]); xc = x[k][o]; pc = P[k, end][o]
+    (isempty(yp) || isempty(xc)) && error("no nodes on x = 3 or y = 0.5: NS_NEL must be even")
+    writedlm(joinpath(OUT_DIR, "profile_x3.csv"), [yp up 4 .* yp .* (1 .- yp)], ',')
+    writedlm(joinpath(OUT_DIR, "pressure_centerline.csv"), [xc pc (-8 / RE) .* (xc .- LX)], ',')
+    mid = findall(1.0 .<= xc .<= 3.0)                     # least-squares slope away from the ends
+    xm = xc[mid] .- sum(xc[mid]) / length(mid)
+    slope = sum(xm .* pc[mid]) / sum(xm .^ 2)
+    println("max |u - 4y(1-y)| at x = 3: ", maximum(abs.(up .- 4 .* yp .* (1 .- yp))))
+    println("max |v| at the end: ", maximum(abs.(UY[:, end])))
+    println("pressure gradient on y = 0.5, 1 <= x <= 3: ", slope, " (exact ", -8 / RE, ", relative error ", abs(slope + 8 / RE) / (8 / RE), ")")
+elseif CASE == "tgv"
+    F = tgv_F(T_END)
+    uex = U0[1].(x, y) .* F; vex = U0[2].(x, y) .* F; pex = P0.(x, y) .* F^2
+    pn = P[:, end] .- sum(P[:, end]) / N .+ sum(pex) / N    # the pressure is fixed up to a constant
+    eu = sqrt(sum((UX[:, end] .- uex) .^ 2 .+ (UY[:, end] .- vex) .^ 2) / N)   # nodal L2 (uniform mesh)
+    ep = sqrt(sum((pn .- pex) .^ 2) / N)
+    writedlm(joinpath(OUT_DIR, "error.csv"), [NEL DT eu ep], ',')
+    println("decay factor F(T) = ", F, "; kinetic energy / exact = ", ke[end] / (0.25 * F^2))
+    println("velocity error (L2) = ", eu, ", relative ", eu / (F / sqrt(2)))
+    println("velocity error (max) = ", max(maximum(abs.(UX[:, end] .- uex)), maximum(abs.(UY[:, end] .- vex))))
+    println("pressure error (L2) = ", ep)
 end
 println(length(times), " snapshots written")

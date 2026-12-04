@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run this example with Finch V2 (branch dev).
 # Usage:  ./run.sh                          CPU, Julia target, case cavity
+#         CDI_CASE=channel ./run.sh         channel flow; CDI_CASE=tgv the Taylor-Green vortex
 #         NS_NEL=128 ./run.sh               finer mesh; NS_RE, NS_T, NS_S, NS_BDF, ... see main.jl
 #         FINCH_TARGET=mlir_cuda ./run.sh   GPU through the MLIR/IREE target (Linux, IREE set up)
 # Output lands in output/<case>/ (CDI_OUTDIR overrides), with the printed log in runlog.txt.
