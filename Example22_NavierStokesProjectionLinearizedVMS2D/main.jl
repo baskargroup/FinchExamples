@@ -224,6 +224,9 @@ coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
 # NS_FSCORR=0 (diagnostic): the fine scale u~' = -tau R only in the predictor, not in the
 # pressure Poisson equation and the velocity correction (the note keeps it in both: 1)
 coefficient("fsc", envf("NS_FSCORR", 1.0))
+# NS_FSU=0 (diagnostic): the fine scale stays in the pressure Poisson equation (where it
+# stabilizes the pressure) but is not added to the corrected velocity
+coefficient("fsu", envf("NS_FSU", 1.0))
 coefficient("preg", PINNED ? PREG_REL * DT / DX^2 : 0.0)
 # BDF and extrapolation coefficients: first order on the first step (the solves
 # of step n see t = n*dt), the chosen order after
@@ -318,7 +321,7 @@ end
 weak_form(phat, f_ph)
 
 # 4. velocity correction
-f_u = "dot(u, v) - dot(ut, v) + fsc*$TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+f_u = "dot(u, v) - dot(ut, v) + fsc*fsu*$TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
       " - $IALPHA*phat*$DIVV"
 for b in BIDS
     (BCKIND == "strong" && UD[b] !== nothing) && continue
@@ -343,7 +346,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in the correction = $(envf("NS_FSCORR", 1.0)), linear = $LINEAR")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
