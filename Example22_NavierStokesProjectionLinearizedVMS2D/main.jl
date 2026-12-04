@@ -17,7 +17,8 @@
 #                                    the same field (all three are in V_u)
 #   2. ut  momentum predictor with p~ = p^o, VMS terms and g_ut
 #   3. phat pressure Poisson with the fine-scale term (theta11 tau R, grad q)
-#   4. u   velocity correction, an L2 projection, with (tau R, v) and g_u
+#   4. u   velocity correction, an L2 projection, with g_u (the note also has
+#          (tau R, v) here: NS_FSU=1)
 #   5. p   <- p + phat
 # R is the strong residual of the predictor and u~' = -tau R its fine scale;
 #   tau = ((theta21 beta_o/dt)^2 + theta22^2 a.G.a + C_I theta23^2 G:G)^(-1/2)
@@ -35,6 +36,9 @@
 #     velocity: ga_i = L2 projection of grad(a_i), lap(u_i) ~ div(ga_i)
 #     (NS_VISCR=proj, default; none leaves the term out). At order 2 R has
 #     lap(ut) itself.
+#   - The corrected velocity has no fine scale: step 4 is solved without
+#     (tau R, v) (NS_FSU=0, default; NS_FSU=1 is the note's form, which loses
+#     energy in under-resolved flows, see NS_FSU below).
 #   - A pressure with no Dirichlet boundary (cavity) is fixed up to a constant:
 #     the term preg*phat*q, NS_PREG times the Poisson diagonal, pins it.
 #
@@ -224,9 +228,12 @@ coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
 # NS_FSCORR=0 (diagnostic): the fine scale u~' = -tau R only in the predictor, not in the
 # pressure Poisson equation and the velocity correction (the note keeps it in both: 1)
 coefficient("fsc", envf("NS_FSCORR", 1.0))
-# NS_FSU=0 (diagnostic): the fine scale stays in the pressure Poisson equation (where it
-# stabilizes the pressure) but is not added to the corrected velocity
-coefficient("fsu", envf("NS_FSU", 1.0))
+# NS_FSU: the fine scale in the corrected velocity. 0 (default): it stays in the pressure
+# Poisson equation (where it stabilizes the pressure) but is not added to the corrected
+# velocity. 1: the note's form, u = ut - grad(phat)/alpha - tau R; the fine scale then
+# enters the BDF history of the next step with a gain alpha*tau -> 1 as dt -> 0, and the
+# energy collapses in under-resolved flows (box decay, 3D Taylor-Green at Re = 1600).
+coefficient("fsu", envf("NS_FSU", 0.0))
 coefficient("preg", PINNED ? PREG_REL * DT / DX^2 : 0.0)
 # BDF and extrapolation coefficients: first order on the first step (the solves
 # of step n see t = n*dt), the chosen order after
@@ -346,7 +353,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 0.0)), linear = $LINEAR")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
