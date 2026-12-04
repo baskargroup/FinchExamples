@@ -65,6 +65,7 @@
 #           Krylov solvers by default (NS_LINEAR=krylov).
 #
 # Options (environment): NS_RE, NS_NEL, NS_T, NS_DTFAC (dt = NS_DTFAC * 0.5 dx/U),
+#   NS_DT (the time step itself, instead of NS_DTFAC),
 #   NS_S (0.5), NS_BDF (2; the first step is BDF1), NS_EXTRAP (2; first step 1),
 #   NS_ORDER (1; 2 = biquadratic, with lap(ut) in R), NS_VMS (1; 0 is plain Galerkin), NS_CI (36; 60 at order 2), NS_CB (Nitsche penalty, 4),
 #   NS_PREG (1e-6), NS_BC (nitsche; strong is for debugging only),
@@ -170,7 +171,10 @@ VISCR in ("lap", "proj", "none") || error("NS_VISCR must be proj or none")
 const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || error("NS_CONVBC must be inflow or all")
 const PPEBC  = get(ENV, "NS_PPEBC", "ut"); PPEBC in ("ut", "uD") || error("NS_PPEBC must be ut or uD")
 const LINEAR = get(ENV, "NS_LINEAR", D == 3 ? "krylov" : "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
-const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
+# time step: NS_DT when given (tgv3d: in units of L/U, as NS_T), else NS_DTFAC * 0.5 dx/U
+const DT_ASK = haskey(ENV, "NS_DT") ? envf("NS_DT", 0.0) / (CASE == "tgv3d" ? 2pi : 1.0) :
+                                      envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF
+const NSTEPS = ceil(Int, T_END / DT_ASK - 1e-9)
 const DT     = T_END / NSTEPS
 const PINNED = all(b -> PD[b] === nothing, BIDS)      # no pressure Dirichlet boundary
 
