@@ -216,6 +216,9 @@ coefficient("th11", 1.0); coefficient("th21", 1.0); coefficient("th22", 1.0)
 coefficient("th23", 1.0 / RE); coefficient("th24", 1.0)
 coefficient("s", S_CONV); coefficient("idt", 1.0 / DT)
 coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
+# NS_FSCORR=0 (diagnostic): the fine scale u~' = -tau R only in the predictor, not in the
+# pressure Poisson equation and the velocity correction (the note keeps it in both: 1)
+coefficient("fsc", envf("NS_FSCORR", 1.0))
 coefficient("preg", PINNED ? PREG_REL * DT / DX^2 : 0.0)
 # BDF and extrapolation coefficients: first order on the first step (the solves
 # of step n see t = n*dt), the chosen order after
@@ -293,7 +296,7 @@ weak_form(ut, f_ut)
 
 # 3. pressure Poisson for the correction
 f_ph = "th11*$IALPHA*dot(grad(phat), grad(v)) - th11*dot(ut, grad(v))" *
-       " + th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]") *
+       " + fsc*th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]") *
        " + preg*phat*v"
 for b in BIDS
     global f_ph *= " + th11*" * ndot("ut") * "*v*ds($b)"
@@ -306,7 +309,7 @@ end
 weak_form(phat, f_ph)
 
 # 4. velocity correction
-f_u = "dot(u, v) - dot(ut, v) + $TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+f_u = "dot(u, v) - dot(ut, v) + fsc*$TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
       " - $IALPHA*phat*$DIVV"
 for b in BIDS
     (BCKIND == "strong" && UD[b] !== nothing) && continue
@@ -331,7 +334,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, viscous term of R = $VISCR, linear = $LINEAR")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, viscous term of R = $VISCR, fine scale in the correction = $(envf("NS_FSCORR", 1.0)), linear = $LINEAR")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
