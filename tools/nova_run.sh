@@ -29,7 +29,11 @@ if [ "${FINCH_TARGET:-julia}" != "julia" ]; then
     module load cmake/3.31.9-onvok7d ninja/1.12.1-py311-l2hkirj cuda/12.8.1-hm53cro
 fi
 export PATH=$P/julia-1.12.7/bin:$PATH
-export JULIA_DEPOT_PATH=$P/julia-depot          # the home quota (10 GB) is too small for the depot
+# the home quota (10 GB) is too small for the depot. FINCH_DEPOT_FIRST (optional) is a depot put
+# in front of it: its compiled/ cache is used and written first, the packages are still read
+# from the main depot. Warm a new cache with ONE job before submitting many (jobs that start
+# together on a cold cache can deadlock on each other's precompile locks).
+export JULIA_DEPOT_PATH=${FINCH_DEPOT_FIRST:+$FINCH_DEPOT_FIRST:}$P/julia-depot
 export FINCH_V2_DIR=$P/Finch-V2
 export JULIA=julia                              # no juliaup on NOVA: plain julia 1.12.7
 # One precompile cache for every node type: without this each CPU family (Intel wide and GPU
