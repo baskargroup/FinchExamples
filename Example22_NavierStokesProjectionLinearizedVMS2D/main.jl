@@ -354,6 +354,18 @@ if D == 2                                            # 3D: only the histories ar
     write_timeseries(OUT_DIR, "p", [x y], P)
 end
 write_snapshot_times(OUT_DIR, times)
+if D == 3
+    # fields3d.bin for the iso-surface plots: Int32 N, nsnap; Float32 x, y, z (N each);
+    # then for every snapshot Float32 u, v, w (N each). Times are in snapshot_times.csv.
+    zc = ctx.grid.nodes[3, :]
+    open(joinpath(OUT_DIR, "fields3d.bin"), "w") do io
+        write(io, Int32(N), Int32(length(times)))
+        write(io, Float32.(x), Float32.(y), Float32.(zc))
+        for k in eachindex(times), U in UC
+            write(io, Float32.(U[:, k]))
+        end
+    end
+end
 
 # history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2 / dt
 mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
