@@ -35,13 +35,14 @@ end
 """
     finch_solver_kwargs(julia_solver; tol = 1e-9, max_iter = 500)
 
-Keywords for `init_finch`: the example's own solver on the Julia target; BiCGSTAB with Jacobi
-on the MLIR target (its matrix-free solvers are CG and BiCGSTAB only).
+The keyword `linear = linear_solver(...)` for `init_finch` (the default of every solve of the
+example): the example's own solver on the Julia target; BiCGSTAB with Jacobi on the MLIR target
+(its matrix-free solvers are CG and BiCGSTAB only).
 """
 function finch_solver_kwargs(julia_solver::Symbol; tol::Float64 = 1e-9, max_iter::Int = 500)
     FINCH_TARGET == "julia" &&
-        return (solver = julia_solver, solver_tol = tol, solver_max_iter = max_iter)
-    return (solver = :bicgstab, preconditioner = :jacobi, solver_tol = tol, solver_max_iter = max_iter)
+        return (linear = linear_solver(method = julia_solver, tol = tol, max_iter = max_iter),)
+    return (linear = linear_solver(method = :bicgstab, preconditioner = :jacobi, tol = tol, max_iter = max_iter),)
 end
 
 """

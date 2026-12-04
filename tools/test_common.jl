@@ -20,10 +20,12 @@ const LOAD = "include(\"$(joinpath(ROOT, "common.jl"))\"); "
     w = lumped_weights(x, y, 0.5)
     @test sum(w) ≈ 1.0
     @test w[5] ≈ 0.25 && w[1] ≈ 0.0625 && w[2] ≈ 0.125
-    @test finch_solver_kwargs(:lu).solver == :lu
-    @test finch_solver_kwargs(:cg; tol = 1e-12, max_iter = 5000) == (solver = :cg, solver_tol = 1e-12, solver_max_iter = 5000)
-    ok, out = in_fresh_process("mlir_cuda", LOAD * "print(finch_solver_kwargs(:lu).solver, ' ', finch_solver_kwargs(:lu).preconditioner)")
-    @test ok && occursin("bicgstab jacobi", out)
+    # one keyword for init_finch, `linear`, holding only the settings given
+    @test keys(finch_solver_kwargs(:lu)) == (:linear,)
+    @test finch_solver_kwargs(:lu).linear.given == (method = :lu, tol = 1e-9, max_iter = 500)
+    @test finch_solver_kwargs(:cg; tol = 1e-12, max_iter = 5000).linear.given == (method = :cg, tol = 1e-12, max_iter = 5000)
+    ok, out = in_fresh_process("mlir_cuda", LOAD * "g = finch_solver_kwargs(:lu; tol = 1e-12).linear.given; print(g.method, ' ', g.preconditioner, ' ', g.tol)")
+    @test ok && occursin("bicgstab jacobi 1.0e-12", out)
     ok, out = in_fresh_process("foo", LOAD * "println(\"reached\")")
     @test !ok && occursin("FINCH_TARGET must be julia, mlir_cpu or mlir_cuda", out) && !occursin("reached", out)
     @test check_final_time([0.0, 0.5, 1.0], 1.0) === nothing

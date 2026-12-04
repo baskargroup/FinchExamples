@@ -1,0 +1,283 @@
+#==============================================================================#
+# 2D incompressible Navier-Stokes: projection method with a linearized
+# convective term, variational multiscale (VMS) stabilization and weak
+# (Nitsche) Dirichlet conditions. Finch V2 (branch dev). The weak forms are the
+# stabilized forms of the P2 note "Projection Linearized" (non-dimensional
+# theta coefficients), one linear solve per equation and time step:
+#
+#   theta11 div(u) = 0
+#   theta21 du/dt + s theta22 div(u a) + (1 - s) theta22 a.grad(u)
+#     - theta23 lap(u) + theta24 grad(p) = 0
+#   a = gam1 u^o + gam2 u^oo        the convecting velocity, known
+#   s = 0 advective, 1/2 skew symmetric, 1 conservative form
+#
+# One time step (the summary of the note):
+#   0. uoo <- uo, uo <- u            the two previous levels
+#   1. a   = gam1 uo + gam2 uoo      node-wise; the note's L2 projection gives
+#                                    the same field (all three are in V_u)
+#   2. ut  momentum predictor with p~ = p^o, VMS terms and g_ut
+#   3. phat pressure Poisson with the fine-scale term (theta11 tau R, grad q)
+#   4. u   velocity correction, an L2 projection, with (tau R, v) and g_u
+#   5. p   <- p + phat
+# R is the strong residual of the predictor and u~' = -tau R its fine scale;
+#   tau = ((theta21 beta_o/dt)^2 + theta22^2 a.G.a + C_I theta23^2 G:G)^(-1/2)
+#
+# Where the code differs from the note (Finch V2 limits):
+#   - Finch has no element metric tensor: G = (2/hK)^2 I, exact on square
+#     elements, so a.G.a = 4|a|^2/hK^2 and G:G = 32/hK^4 in 2D.
+#   - h_b of the Nitsche penalty is hK.
+#   - Finch has no tensor-vector product: the surface terms are written per
+#     component.
+#   - Linear elements: Finch has no second derivatives of an order-1 basis
+#     (they are zero on rectangles), so lap(ut) is left out of R at order 1.
+#   - A pressure with no Dirichlet boundary (cavity) is fixed up to a constant:
+#     the term preg*phat*q, NS_PREG times the Poisson diagonal, pins it.
+#
+# Cases (CDI_CASE, as in the other examples):
+#   cavity  lid-driven cavity on the unit square, lid u = (1, 0), Re = 100,
+#           from rest to the steady state; centreline velocities against
+#           Ghia, Ghia and Shin, JCP 48 (1982) 387.
+#
+# Options (environment): NS_RE, NS_NEL, NS_T, NS_DTFAC (dt = NS_DTFAC * 0.5 dx/U),
+#   NS_S (0.5), NS_BDF (2; the first step is BDF1), NS_EXTRAP (2; first step 1),
+#   NS_VMS (1; 0 is plain Galerkin), NS_CI (36), NS_CB (Nitsche penalty, 4),
+#   NS_PREG (1e-6), NS_BC (nitsche; strong is for debugging only),
+#   NS_CONVBC (inflow; all puts u^D in the convective wall term on outflow too),
+#   NS_LINEAR (lu, or krylov: BiCGSTAB for ut, CG for phat and u), NS_FRAMES.
+# Run with ./run.sh; FINCH_TARGET picks the Julia or the MLIR target (../common.jl).
+#==============================================================================#
+
+include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
+
+const CASE = lowercase(get(ENV, "CDI_CASE", "cavity"))
+CASE in ("cavity",) || error("CDI_CASE must be cavity")
+
+const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
+const PROJ_DIR = joinpath(OUT_DIR, "finch")
+mkpath(PROJ_DIR)
+
+envf(k, d) = parse(Float64, get(ENV, k, string(d)))
+envi(k, d) = parse(Int, get(ENV, k, string(d)))
+
+# ---- case parameters -----------------------------------------------------------
+# UD[b]: Dirichlet velocity on boundary b (1 xmin, 2 xmax, 3 ymin, 4 ymax), or
+# nothing for the Neumann condition (zero normal gradient). PD[b]: Dirichlet
+# value of the pressure correction, or nothing for zero normal gradient.
+if CASE == "cavity"
+    const RE    = envf("NS_RE", 100.0)
+    const NEL   = envi("NS_NEL", 64)
+    const T_END = envf("NS_T", 30.0)
+    const UREF  = 1.0
+    const UD = Dict{Int, Any}(1 => (0.0, 0.0), 2 => (0.0, 0.0), 3 => (0.0, 0.0), 4 => (1.0, 0.0))
+    const PD = Dict{Int, Any}(b => nothing for b in 1:4)
+    const U0 = (0.0, 0.0)
+end
+
+const DX     = 1.0 / NEL
+const S_CONV = envf("NS_S", 0.5)
+const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1 or 2")
+const EXTRAP = envi("NS_EXTRAP", 2); EXTRAP in (1, 2) || error("NS_EXTRAP must be 1 or 2")
+const VMS    = envf("NS_VMS", 1.0)
+const CI     = envf("NS_CI", 36.0)
+const CB     = envf("NS_CB", 4.0)
+const PREG_REL = envf("NS_PREG", 1e-6)
+const BCKIND = get(ENV, "NS_BC", "nitsche"); BCKIND in ("nitsche", "strong") || error("NS_BC must be nitsche or strong")
+# convective surface term on a Dirichlet boundary: "inflow" puts u^D in it only where a.n < 0
+# (the note, section Boundary Conditions); "all" puts u^D everywhere, which leaves
+# -1/2 (a.n ut, ut) on the wall and is stable only for C_b theta23/h_b > |a.n|/2
+const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || error("NS_CONVBC must be inflow or all")
+const LINEAR = get(ENV, "NS_LINEAR", "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
+const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
+const DT     = T_END / NSTEPS
+const PINNED = all(v -> v === nothing, values(PD))    # no pressure Dirichlet boundary
+
+# ---- Finch set-up ----------------------------------------------------------------
+ctx = init_finch("nsproj2d"; verbose = false,
+                 finch_solver_kwargs(:lu; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
+                 target = finch_target("nsproj", PROJ_DIR))
+
+domain(2)
+mesh(MESH_QUAD; elsperdim = NEL)
+function_space(order = 1)
+
+u    = variable("u";   kind = VAR_VECTOR)     # velocity
+uo   = variable("uo";  kind = VAR_VECTOR)     # u^o
+uoo  = variable("uoo"; kind = VAR_VECTOR)     # u^oo
+a    = variable("a";   kind = VAR_VECTOR)     # convecting velocity
+ut   = variable("ut";  kind = VAR_VECTOR)     # predicted velocity u~
+phat = variable("phat")                       # pressure correction
+p    = variable("p")                          # pressure (p~ of the next step)
+test_symbol("v")
+
+for w in (u, uo, uoo, a, ut)
+    initial(w, [(x, y, z, t) -> U0[1], (x, y, z, t) -> U0[2]])
+end
+
+const DIRICHLET = [b for b in 1:4 if UD[b] !== nothing]
+if BCKIND == "strong"
+    for b in DIRICHLET, w in (ut, u), i in 1:2
+        boundary(w[i], b, BC_DIRICHLET, UD[b][i])
+    end
+end
+
+# theta coefficients, non-dimensional form
+coefficient("th11", 1.0); coefficient("th21", 1.0); coefficient("th22", 1.0)
+coefficient("th23", 1.0 / RE); coefficient("th24", 1.0)
+coefficient("s", S_CONV); coefficient("idt", 1.0 / DT)
+coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
+coefficient("preg", PINNED ? PREG_REL * DT / DX^2 : 0.0)
+# BDF and extrapolation coefficients: first order on the first step (the solves
+# of step n see t = n*dt), the chosen order after
+# (lo: the first-order value, hi: the value of the chosen order)
+stepcoef(lo, hi, second) = second ? ((x, y, z, t) -> ifelse(t < 1.5 * DT, lo, hi)) : lo
+coefficient("b0", stepcoef( 1.0,  1.5, BDF == 2))
+coefficient("b1", stepcoef(-1.0, -2.0, BDF == 2))
+coefficient("b2", stepcoef( 0.0,  0.5, BDF == 2))
+coefficient("gam1", stepcoef(1.0,  2.0, EXTRAP == 2))
+coefficient("gam2", stepcoef(0.0, -1.0, EXTRAP == 2))
+for b in DIRICHLET
+    coefficient("uD$b", [(x, y, z, t) -> UD[b][1], (x, y, z, t) -> UD[b][2]])
+end
+
+time_interval(T_END)
+const NFRAMES = envi("NS_FRAMES", 30)
+time_stepper(STEP_EULER_IMPLICIT; Nsteps = NSTEPS, store_trajectory = true,
+             snapshot_every = max(1, NSTEPS ÷ NFRAMES))
+
+# ---- weak forms ------------------------------------------------------------------
+# Index convention: grad(w)[i, j] = d w_i / d x_j
+IJ = [(i, j) for i in 1:2 for j in 1:2]
+sumij(f) = "(" * join((f(i, j) for (i, j) in IJ), " + ") * ")"
+sumi(f)  = "(" * join((f(i) for i in 1:2), " + ") * ")"
+
+const DIVV = "(grad(v)[1, 1] + grad(v)[2, 2])"
+const DIVA = "(grad(a)[1, 1] + grad(a)[2, 2])"
+const ALPHA  = "(th21*b0*idt)"                # alpha of the note
+const IALPHA = "(th24/$ALPHA)"                # theta24/alpha
+const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*32/(hK*hK*hK*hK), -0.5))"
+# R_i: strong residual of the momentum predictor for the predicted velocity w
+# (the unknown in the predictor, the solved field after it); p is p~ = p^o
+resid(i, w) = "(th21*idt*(b0*$w[$i] + b1*uo[$i] + b2*uoo[$i])" *
+              " + s*th22*(grad($w[$i]*a[1])[1] + grad($w[$i]*a[2])[2])" *
+              " + (1 - s)*th22*(a[1]*grad($w)[$i, 1] + a[2]*grad($w)[$i, 2])" *
+              " + th24*grad(p)[$i])"
+const ADOTN = "(a[1]*normal[1] + a[2]*normal[2])"
+ndot(w) = "($w[1]*normal[1] + $w[2]*normal[2])"
+nitsche = BCKIND == "nitsche"
+
+# 2. momentum predictor (stabilized form of the note)
+f_ut = "th21*idt*(b0*dot(ut, v) + b1*dot(uo, v) + b2*dot(uoo, v))" *
+       " - s*th22*" * sumij((i, j) -> "ut[$i]*a[$j]*grad(v)[$i, $j]") *
+       " - (1 - s)*th22*" * sumij((i, j) -> "ut[$i]*a[$j]*grad(v)[$i, $j]") *
+       " - (1 - s)*th22*$DIVA*dot(ut, v)" *
+       " + s*th22*$TAU*" * sumij((i, j) -> resid(i, "ut") * "*a[$j]*grad(v)[$i, $j]") *
+       " + (1 - s)*th22*$TAU*" * sumij((i, j) -> resid(i, "ut") * "*a[$j]*grad(v)[$i, $j]") *
+       " + (1 - s)*th22*$TAU*$DIVA*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+       " + th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*grad(v)[$i, $j]") *
+       " - th24*p*$DIVV"
+# g_ut: Dirichlet (Nitsche) or Neumann (zero normal gradient) on each boundary
+for b in 1:4
+    if UD[b] === nothing
+        global f_ut *= " + th22*$ADOTN*dot(ut, v)*ds($b) + th24*p*" * ndot("v") * "*ds($b)"
+    elseif nitsche
+        # convection: uD where the flow enters (a.n < 0), ut where it leaves
+        conv = CONVBC == "inflow" ? "(min($ADOTN, 0)*dot(uD$b, v) + max($ADOTN, 0)*dot(ut, v))" :
+                                    "$ADOTN*dot(uD$b, v)"
+        global f_ut *= " + th22*$conv*ds($b)" *
+            " - th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*normal[$j]*v[$i]") * "*ds($b)" *
+            " - th23*" * sumij((i, j) -> "grad(v)[$i, $j]*normal[$j]*(ut[$i] - uD$b[$i])") * "*ds($b)" *
+            " + cb*th23/hK*(dot(ut, v) - dot(uD$b, v))*ds($b)" *
+            " + th24*p*" * ndot("v") * "*ds($b)"
+    end                                        # strong: v = 0 there, no surface term
+end
+weak_form(ut, f_ut)
+
+# 3. pressure Poisson for the correction
+f_ph = "th11*$IALPHA*dot(grad(phat), grad(v)) - th11*dot(ut, grad(v))" *
+       " + th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]") *
+       " + preg*phat*v"
+for b in 1:4
+    global f_ph *= " + th11*" * ndot("ut") * "*v*ds($b)"
+    if PD[b] !== nothing                       # Nitsche for phat = PD[b]
+        global f_ph *= " - th11*$IALPHA*dot(grad(phat), normal)*v*ds($b)" *
+            " - th11*$IALPHA*dot(grad(v), normal)*(phat - $(PD[b]))*ds($b)" *
+            " + cb*th11*$IALPHA/hK*(phat - $(PD[b]))*v*ds($b)"
+    end
+end
+weak_form(phat, f_ph)
+
+# 4. velocity correction
+f_u = "dot(u, v) - dot(ut, v) + $TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+      " - $IALPHA*phat*$DIVV"
+for b in 1:4
+    (BCKIND == "strong" && UD[b] !== nothing) && continue
+    global f_u *= " + $IALPHA*phat*" * ndot("v") * "*ds($b)"
+end
+weak_form(u, f_u)
+
+if LINEAR == "krylov" && FINCH_TARGET == "julia"
+    kry(m) = linear_solver(method = m, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
+    solves = (with(ut; linear = kry(:bicgstab)), with(phat; linear = kry(:cg)), with(u; linear = kry(:cg)))
+else
+    solves = (ut, phat, u)
+end
+step_schedule(update(uoo => ("uo[1]", "uo[2]")), update(uo => ("u[1]", "u[2]")),
+              update(a => ("gam1*uo[1] + gam2*uoo[1]", "gam1*uo[2] + gam2*uoo[2]")),
+              solves...,
+              update(p => "p + phat"),
+              monitor("kinetic", "0.5*dot(u, u)"),
+              monitor("div2",    "(grad(u)[1, 1] + grad(u)[2, 2])*(grad(u)[1, 1] + grad(u)[2, 2])"),
+              monitor("du2",     "(u[1] - uo[1])*(u[1] - uo[1]) + (u[2] - uo[2])*(u[2] - uo[2])"))
+
+println("case $CASE: Re = $RE, NEL = $NEL, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, linear = $LINEAR")
+t0 = time()
+solve()
+finch_run!(ctx, u, p)
+println("run time = ", round(time() - t0, digits = 1), " s")
+
+# ---- output ---------------------------------------------------------------------
+x = ctx.grid.nodes[1, :]; y = ctx.grid.nodes[2, :]; N = length(x)
+times, fields = read_snapshots(PROJ_DIR)
+check_final_time(times, T_END)
+UX = fields["u"][1:N, :]          # vector fields are component-blocked
+UY = fields["u"][N+1:2N, :]
+P  = fields["p"]
+write_timeseries(OUT_DIR, "ux", [x y], UX)
+write_timeseries(OUT_DIR, "uy", [x y], UY)
+write_timeseries(OUT_DIR, "p", [x y], P)
+write_snapshot_times(OUT_DIR, times)
+
+# history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2 / dt
+mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
+t_m = mon[:, 2]
+ke, div2, du2 = mon[:, 3], mon[:, 4], mon[:, 5]
+writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
+println("kinetic energy at the end = ", ke[end])
+println("||div u||_2 at the end = ", sqrt(div2[end]))
+println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
+println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
+
+if CASE == "cavity"
+    # centreline profiles (nodes on x = 0.5 and y = 0.5; NEL even) against Ghia
+    function line(sel, s, f)
+        k = findall(sel); o = sortperm(s[k])
+        return s[k][o], f[k][o]
+    end
+    interp(s, f, q) = (k = clamp(searchsortedlast(s, q), 1, length(s) - 1);
+                       f[k] + (f[k+1] - f[k]) * (q - s[k]) / (s[k+1] - s[k]))
+    yl, ul = line(abs.(x .- 0.5) .< 1e-9, y, UX[:, end])
+    xl, vl = line(abs.(y .- 0.5) .< 1e-9, x, UY[:, end])
+    isempty(yl) && error("no nodes on the centrelines: NS_NEL must be even")
+    writedlm(joinpath(OUT_DIR, "centerline_u.csv"), [yl ul], ',')
+    writedlm(joinpath(OUT_DIR, "centerline_v.csv"), [xl vl], ',')
+    println("min u on x = 0.5: ", minimum(ul), "; min, max v on y = 0.5: ", minimum(vl), ", ", maximum(vl))
+    if RE == 100.0
+        gu = readdlm(joinpath(@__DIR__, "reference_ghia", "ghia_re100_u.csv"), ',')
+        gv = readdlm(joinpath(@__DIR__, "reference_ghia", "ghia_re100_v.csv"), ',')
+        eu = maximum(abs(interp(yl, ul, gu[k, 1]) - gu[k, 2]) for k in 2:size(gu, 1)-1)   # interior points
+        ev = maximum(abs(interp(xl, vl, gv[k, 1]) - gv[k, 2]) for k in 2:size(gv, 1)-1)
+        println("max difference from Ghia (Re = 100): u on x = 0.5: ", eu, ", v on y = 0.5: ", ev)
+    end
+end
+println(length(times), " snapshots written")
