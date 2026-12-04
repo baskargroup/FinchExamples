@@ -51,6 +51,12 @@
 #           u = (sin(2 pi x) cos(2 pi y), -cos(2 pi x) sin(2 pi y)) F(t),
 #           p = (cos(4 pi x) + cos(4 pi y)) F^2/4, F = exp(-8 pi^2 t/Re).
 #           No boundary terms; velocity and pressure errors at the end.
+#   decay   no-slip decay in a box (the energy test of the linearized Navier-
+#           Stokes paper): unit square, walls at rest, u0 from the stream
+#           function sin^2(pi x) sin^2(pi y), Re = 1000, 32 x 32, t in [0, 35].
+#           The kinetic energy must decay monotonically; compared for
+#           s = 0, 1/2, 1 at Courant numbers C = max|u0| dt/h = 1 and 5
+#           (NS_DTFAC = 2 C, since dt = NS_DTFAC * 0.5 h/pi here).
 #   tgv3d   3D Taylor-Green vortex in the periodic unit cube (hexahedra):
 #           u = (sin kx cos ky cos kz, -cos kx sin ky cos kz, 0), k = 2 pi.
 #           NS_RE is the usual Reynolds number U L/nu with L = 1/k (default
@@ -70,7 +76,7 @@
 include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
 const CASE = lowercase(get(ENV, "CDI_CASE", "cavity"))
-CASE in ("cavity", "channel", "tgv", "tgv3d") || error("CDI_CASE must be cavity, channel, tgv or tgv3d")
+CASE in ("cavity", "channel", "tgv", "tgv3d", "decay") || error("CDI_CASE must be cavity, channel, tgv, tgv3d or decay")
 const D = CASE == "tgv3d" ? 3 : 2            # space dimension
 
 const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
@@ -120,6 +126,17 @@ elseif CASE == "tgv"
     tgv_F(t) = exp(-8 * pi^2 * t / RE)
     const U0 = ((x, y, z = 0.0) -> sin(2pi * x) * cos(2pi * y), (x, y, z = 0.0) -> -cos(2pi * x) * sin(2pi * y))
     const P0 = (x, y, z = 0.0) -> 0.25 * (cos(4pi * x) + cos(4pi * y))
+end
+if CASE == "decay"
+    const RE    = envf("NS_RE", 1000.0)
+    const NEL   = envi("NS_NEL", 32)
+    const T_END = envf("NS_T", 35.0)
+    const LX, UREF, PERIODIC = 1.0, pi, false          # max |u0| = pi
+    const BIDS = [1, 2, 3, 4]
+    const UD = Dict{Int, Any}(b => NOSLIP for b in 1:4)
+    const PD = Dict{Int, Any}(b => nothing for b in 1:4)
+    const U0 = ((x, y, z = 0.0) -> pi * sin(pi * x)^2 * sin(2pi * y), (x, y, z = 0.0) -> -pi * sin(2pi * x) * sin(pi * y)^2)
+    const P0 = zerof
 end
 if CASE == "tgv3d"
     const RE_TGV = envf("NS_RE", 100.0)       # U L/nu with L = 1/(2 pi)
@@ -391,6 +408,12 @@ elseif CASE == "tgv"
     println("velocity error (L2) = ", eu, ", relative ", eu / (F / sqrt(2)))
     println("velocity error (max) = ", max(maximum(abs.(UX[:, end] .- uex)), maximum(abs.(UY[:, end] .- vex))))
     println("pressure error (L2) = ", ep)
+end
+if CASE == "decay"
+    rise = diff(ke)
+    println("Courant number max|u0| dt/h = ", pi * DT / DX, ", s = ", S_CONV)
+    println("kinetic energy: ", ke[1], " -> ", ke[end], "; steps where it rises: ", count(>(1e-14), rise), " of ", length(rise),
+            "; largest rise ", max(maximum(rise), 0.0), "; maximum ", maximum(ke))
 end
 if CASE == "tgv3d"
     # tgv3d.csv: t* = t U/L, kinetic energy / initial, dissipation rate -dE/dt* / E0 (central
