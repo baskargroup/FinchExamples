@@ -168,6 +168,7 @@ const BCKIND = get(ENV, "NS_BC", "nitsche"); BCKIND in ("nitsche", "strong") || 
 const VISCR  = ORDER >= 2 ? "lap" : get(ENV, "NS_VISCR", "proj")   # viscous term of R
 VISCR in ("lap", "proj", "none") || error("NS_VISCR must be proj or none")
 const CONVBC = get(ENV, "NS_CONVBC", "inflow"); CONVBC in ("inflow", "all") || error("NS_CONVBC must be inflow or all")
+const PPEBC  = get(ENV, "NS_PPEBC", "ut"); PPEBC in ("ut", "uD") || error("NS_PPEBC must be ut or uD")
 const LINEAR = get(ENV, "NS_LINEAR", D == 3 ? "krylov" : "lu");  LINEAR in ("lu", "krylov")      || error("NS_LINEAR must be lu or krylov")
 const NSTEPS = ceil(Int, T_END / (envf("NS_DTFAC", 1.0) * 0.5 * DX / UREF) - 1e-9)
 const DT     = T_END / NSTEPS
@@ -299,7 +300,11 @@ f_ph = "th11*$IALPHA*dot(grad(phat), grad(v)) - th11*dot(ut, grad(v))" *
        " + fsc*th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]") *
        " + preg*phat*v"
 for b in BIDS
-    global f_ph *= " + th11*" * ndot("ut") * "*v*ds($b)"
+    # normal velocity in the surface term: the predicted velocity (the note, NS_PPEBC=ut) or,
+    # on a Dirichlet boundary, the prescribed one (NS_PPEBC=uD): the correction then takes
+    # u.n to u^D.n instead of leaving the wall-normal flow of ut in u
+    wn = (PPEBC == "uD" && UD[b] !== nothing && nitsche) ? "uD$b" : "ut"
+    global f_ph *= " + th11*" * ndot(wn) * "*v*ds($b)"
     if PD[b] !== nothing                       # Nitsche for phat = PD[b]
         global f_ph *= " - th11*$IALPHA*dot(grad(phat), normal)*v*ds($b)" *
             " - th11*$IALPHA*dot(grad(v), normal)*(phat - $(PD[b]))*ds($b)" *
@@ -334,7 +339,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, viscous term of R = $VISCR, fine scale in the correction = $(envf("NS_FSCORR", 1.0)), linear = $LINEAR")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in the correction = $(envf("NS_FSCORR", 1.0)), linear = $LINEAR")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
