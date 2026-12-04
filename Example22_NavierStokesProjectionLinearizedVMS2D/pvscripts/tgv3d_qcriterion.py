@@ -84,13 +84,13 @@ for fr in frames:
     view.CameraPosition = [3.1, 3.1, 3.1]
     view.CameraFocalPoint = [0.5, 0.5, 0.5]
     view.CameraViewUp = [0, 0, 1]
+    view.CameraViewAngle = 26
     view.ResetCamera()
-    view.CameraViewAngle = 22
+    GetActiveCamera().Dolly(0.92)
     out = os.path.join(args.dir, 'qcriterion_t%02d.png' % fr)
     SaveScreenshot(out, view, ImageResolution=[args.size, args.size])
     print('frame %d: t = %.2f, max Q = %.3f, max |u| = %.3f -> %s' % (fr, times[fr], Q.max(), speed.max(), out))
-    Delete(iso)
-    Delete(src)
-    ResetSession() if False else None
-    for s in list(GetSources().values()):
-        Delete(s)
+    for obj in list(GetSources().values()):     # outline, contour, source: a clean view per frame
+        Hide(obj, view)
+    for obj in sorted(GetSources().values(), key=lambda o: 0 if o.GetXMLName() != 'TrivialProducer' else 1):
+        Delete(obj)

@@ -32,6 +32,9 @@ export PATH=$P/julia-1.12.7/bin:$PATH
 export JULIA_DEPOT_PATH=$P/julia-depot          # the home quota (10 GB) is too small for the depot
 export FINCH_V2_DIR=$P/Finch-V2
 export JULIA=julia                              # no juliaup on NOVA: plain julia 1.12.7
+# One precompile cache for every node type: without this each CPU family (Intel wide and GPU
+# nodes, AMD nova20 nodes) recompiles the depot and jobs wait on each other's locks.
+export JULIA_CPU_TARGET="generic;haswell,clone_all;skylake-avx512,clone_all;znver2,clone_all"
 export JULIA_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}
 
