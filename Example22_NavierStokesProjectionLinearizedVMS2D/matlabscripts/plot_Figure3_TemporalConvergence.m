@@ -7,7 +7,7 @@ here = fileparts(mfilename('fullpath'));
 N = @(run) readmatrix(fullfile(here, '..', 'output', 'nova', run, 'error.csv'));
 F = exp(-8*pi^2/100); rel = @(e) e(3) / (F/sqrt(2));
 f = [16 8 4 2];
-e2 = arrayfun(@(k) N(sprintf('tgv_128_bdf2_dt%d', k)), f, 'UniformOutput', false);
+e2 = arrayfun(@(k) N(sprintf('TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N128_DT1by%d', 256/k)), f, 'UniformOutput', false);
 e1 = arrayfun(@(k) N(sprintf('tgv_128_bdf1_dt%d', k)), f, 'UniformOutput', false);
 dt = cellfun(@(e) e(2), e2); r2 = cellfun(rel, e2); r1 = cellfun(rel, e1);
 fig = S.figure(760, 560); ax = axes(fig); hold(ax, 'on');

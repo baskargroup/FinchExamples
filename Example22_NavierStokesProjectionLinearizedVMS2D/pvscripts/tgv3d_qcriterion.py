@@ -3,7 +3,7 @@
 Reads fields3d.bin written by ../main.jl (case tgv3d) and renders one PNG per snapshot with
 ParaView:
 
-    pvpython tgv3d_qcriterion.py RESULTS_DIR [--q 0.3 0.5 0.8] [--frames 1 4 7] [--size 1400]
+    pvpython tgv3d_qcriterion.py RESULTS_DIR [--q 0.3 0.5 0.8] [--frames 1 4 7] [--size 1400] [--bg white]
 
 RESULTS_DIR holds fields3d.bin and snapshot_times.csv; the images qcriterion_tNN.png go
 there too. Q is in units of (U/L)^2 with L = 1/(2 pi) (the unit cube is one period), as in
@@ -21,6 +21,9 @@ ap = argparse.ArgumentParser()
 ap.add_argument('dir')
 ap.add_argument('--q', type=float, nargs='+', default=[0.3, 0.5, 0.8])
 ap.add_argument('--frames', type=int, nargs='*', default=[])
+ap.add_argument('--bg', choices=['black', 'white'], default='black')
+ap.add_argument('--cmap', choices=['viridis', 'jet'], default='viridis')
+ap.add_argument('--autoscale', action='store_true', help='colour range 0 to the largest speed of each frame')
 ap.add_argument('--size', type=int, default=1400)
 ap.add_argument('--umax', type=float, default=1.0)
 args = ap.parse_args()
@@ -64,7 +67,7 @@ for fr in frames:
     src.UpdatePipeline()
     view = GetActiveViewOrCreate('RenderView')
     view.ViewSize = [args.size, args.size]
-    view.Background = [0, 0, 0]
+    view.Background = [1, 1, 1] if args.bg == 'white' else [0, 0, 0]
     view.UseColorPaletteForBackground = 0
     view.OrientationAxesVisibility = 0
     iso = Contour(Input=src)
@@ -74,13 +77,14 @@ for fr in frames:
     rep = Show(iso, view)
     ColorBy(rep, ('POINTS', 'speed'))
     lut = GetColorTransferFunction('speed')
-    lut.ApplyPreset('Viridis (matplotlib)', True)
-    lut.RescaleTransferFunction(0.0, args.umax)
+    lut.ApplyPreset('Jet' if args.cmap == 'jet' else 'Viridis (matplotlib)', True)
+    lut.RescaleTransferFunction(0.0, float(speed.max()) if args.autoscale else args.umax)
     rep.Specular = 0.3
     rep.SetScalarBarVisibility(view, False)
     box = Show(Outline(Input=src), view)
-    box.AmbientColor = [0.6, 0.6, 0.6]
-    box.DiffuseColor = [0.6, 0.6, 0.6]
+    grey = [0.35, 0.35, 0.35] if args.bg == 'white' else [0.6, 0.6, 0.6]
+    box.AmbientColor = grey
+    box.DiffuseColor = grey
     view.CameraPosition = [3.1, 3.1, 3.1]
     view.CameraFocalPoint = [0.5, 0.5, 0.5]
     view.CameraViewUp = [0, 0, 1]

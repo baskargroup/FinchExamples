@@ -12,8 +12,14 @@ gu = readmatrix(fullfile(nova, 'reference_ghia', 'ghia_vel_x.curve'), 'FileType'
 gv = readmatrix(fullfile(nova, 'reference_ghia', 'ghia_vel_y.curve'), 'FileType', 'text', 'NumHeaderLines', 1);
 Res = [100 400 1000 3200 5000 7500 10000];
 only = str2num(getenv('NS_RES')); if isempty(only), only = Res; end %#ok<ST2NM>
-cands = @(Re) {sprintf('ldc_128_re%d_gpu', Re), sprintf('ldc_128_re%d_cpu', Re), ...
-               sprintf('cavity_128_re%d_fsu0', Re), sprintf('cavity_128_re%d', Re), 'cavity_128_v2'};
+% NS_FORM=note: the runs of the note's form (fine scale in the corrected velocity,
+% L2-projected viscous term); default: the runs without the fine scale in it
+if strcmp(getenv('NS_FORM'), 'note')
+    cands = @(Re) {sprintf('ldc_128_re%d_inu_gpu', Re), sprintf('cavity_128_re%d', Re), 'none', 'none', 'cavity_128_v2'};
+else
+    cands = @(Re) {sprintf('ldc_128_re%d_gpu', Re), sprintf('ldc_128_re%d_cpu', Re), ...
+                   sprintf('cavity_128_re%d_fsu0', Re), sprintf('cavity_128_re%d', Re), 'cavity_128_v2'};
+end
 C = turbo(numel(Res) + 1); C = C(1:end-1, :)*0.9;
 fig = S.figure(1500, 620);
 tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
