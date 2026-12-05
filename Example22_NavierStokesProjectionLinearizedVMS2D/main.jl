@@ -63,6 +63,8 @@
 #   NS_PREG (1e-6), NS_BC (nitsche; strong is for debugging only),
 #   NS_CONVBC (inflow; all puts u^D in the convective wall term on outflow too),
 #   NS_LINEAR (lu, or krylov: BiCGSTAB for ut, CG for phat and u), NS_FRAMES,
+#   NS_SOLVERS (default; split = BiCGSTAB(l) for ut, CG for phat, u and the
+#   gradient projections, on any target),
 #   NS_GRADE (0; beta > 0 grades the cavity or channel mesh toward the walls with
 #   the map x = (1 + tanh(beta (2 xi - 1))/tanh(beta))/2; tau and the Nitsche
 #   penalty then use the element sizes hx, hy of each direction, G = diag(4/hx^2,
@@ -351,7 +353,18 @@ for b in BIDS
 end
 weak_form(u, f_u)
 
-if LINEAR == "krylov" && FINCH_TARGET == "julia"
+# NS_SOLVERS=split (any target): a solver for each equation, all with Jacobi:
+# BiCGSTAB(l) for the predictor (non-symmetric), CG for the pressure Poisson equation,
+# the velocity correction and the gradient projections (symmetric positive definite).
+# Default: the target's own default for every solve (LU or NS_LINEAR on Julia,
+# BiCGSTAB + Jacobi on MLIR), which stalls on a graded mesh on the GPU.
+const SOLVERS = get(ENV, "NS_SOLVERS", "default"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
+gas = VISCR == "proj" ? Tuple(GA) : ()
+if SOLVERS == "split"
+    spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
+    solves = (with(ut; linear = spl(:bicgstabl)), with(phat; linear = spl(:cg)), with(u; linear = spl(:cg)))
+    gas = Tuple(with(g; linear = spl(:cg)) for g in gas)
+elseif LINEAR == "krylov" && FINCH_TARGET == "julia"
     kry(m) = linear_solver(method = m, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
     solves = (ut, with(phat; linear = kry(:cg)), with(u; linear = kry(:cg)))   # ut: BiCGSTAB, the default
 else
@@ -359,7 +372,7 @@ else
 end
 step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i]")),
               update(a => comps(i -> "gam1*uo[$i] + gam2*uoo[$i]")),
-              (VISCR == "proj" ? GA : ())...,
+              gas...,
               solves...,
               update(p => "p + phat"),
               monitor("kinetic", "0.5*dot(u, u)"),
@@ -368,7 +381,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, grade = $GRADE (sizes $(GRADEH ? "hx, hy" : "hK")), LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR, solvers = $SOLVERS")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
