@@ -3,7 +3,7 @@
 Reads fields3d.bin written by ../main.jl (case tgv3d) and renders one PNG per snapshot with
 ParaView:
 
-    pvpython tgv3d_qcriterion.py RESULTS_DIR [--q 0.3 0.5 0.8] [--frames 1 4 7] [--size 1400] [--bg white]
+    pvpython tgv3d_qcriterion.py RESULTS_DIR [--q 0.3 0.5 0.8] [--frames 1 4 7] [--size 1400] [--bg white] [--qauto 0.6 0.65] [--prefix movie]
 
 RESULTS_DIR holds fields3d.bin and snapshot_times.csv; the images qcriterion_tNN.png go
 there too. Q is in units of (U/L)^2 with L = 1/(2 pi) (the unit cube is one period), as in
@@ -26,6 +26,12 @@ ap.add_argument('--cmap', choices=['viridis', 'jet'], default='viridis')
 ap.add_argument('--autoscale', action='store_true', help='colour range 0 to the largest speed of each frame')
 ap.add_argument('--size', type=int, default=1400)
 ap.add_argument('--umax', type=float, default=1.0)
+ap.add_argument('--qauto', type=float, nargs=2, metavar=('A', 'B'), default=None,
+                help='one iso-level per frame, A * (max Q)^B, in place of --q (for movies: the level follows the strength of the vortices)')
+ap.add_argument('--qvol', type=float, default=None,
+                help='one iso-level per frame, chosen so that the iso-surface encloses this fraction of the box (for movies)')
+ap.add_argument('--dolly', type=float, default=0.92, help='camera distance factor; larger fills more of the image')
+ap.add_argument('--prefix', default='qcriterion', help='file name prefix of the images')
 args = ap.parse_args()
 
 with open(os.path.join(args.dir, 'fields3d.bin'), 'rb') as f:
@@ -72,7 +78,10 @@ for fr in frames:
     view.OrientationAxesVisibility = 0
     iso = Contour(Input=src)
     iso.ContourBy = ['POINTS', 'Q']
-    iso.Isosurfaces = args.q
+    if args.qvol:
+        iso.Isosurfaces = [float(np.percentile(Q, 100.0 * (1.0 - args.qvol)))]
+    else:
+        iso.Isosurfaces = [args.qauto[0] * float(Q.max()) ** args.qauto[1]] if args.qauto else args.q
     iso.ComputeNormals = 1
     rep = Show(iso, view)
     ColorBy(rep, ('POINTS', 'speed'))
@@ -90,8 +99,8 @@ for fr in frames:
     view.CameraViewUp = [0, 0, 1]
     view.CameraViewAngle = 26
     view.ResetCamera()
-    GetActiveCamera().Dolly(0.92)
-    out = os.path.join(args.dir, 'qcriterion_t%02d.png' % fr)
+    GetActiveCamera().Dolly(args.dolly)
+    out = os.path.join(args.dir, '%s_t%02d.png' % (args.prefix, fr))
     SaveScreenshot(out, view, ImageResolution=[args.size, args.size])
     print('frame %d: t = %.2f, max Q = %.3f, max |u| = %.3f -> %s' % (fr, times[fr], Q.max(), speed.max(), out))
     for obj in list(GetSources().values()):     # outline, contour, source: a clean view per frame
