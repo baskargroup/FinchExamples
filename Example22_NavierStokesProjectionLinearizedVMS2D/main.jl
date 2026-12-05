@@ -1,26 +1,18 @@
 #==============================================================================#
 # 2D incompressible Navier-Stokes: projection method with a linearized
 # convective term, variational multiscale (VMS) stabilization and weak
-# (Nitsche) Dirichlet conditions. Finch V2 (branch dev). The weak forms are the
-# stabilized forms of the P2 note "Projection Linearized" (non-dimensional
-# theta coefficients), one linear solve per equation and time step:
+# (Nitsche) Dirichlet conditions.
 #
-#   theta11 div(u) = 0
-#   theta21 du/dt + s theta22 div(u a) + (1 - s) theta22 a.grad(u)
-#     - theta23 lap(u) + theta24 grad(p) = 0
+#
+# Continuity:  theta11 div(u) = 0
+# Momentum:    theta21 du/dt + s theta22 div(u a) + (1 - s) theta22 a.grad(u)
+#                                          - theta23 lap(u) + theta24 grad(p) = 0
+#
+#
 #   a = gam1 u^o + gam2 u^oo        the convecting velocity, known
+#
 #   s = 0 advective, 1/2 skew symmetric, 1 conservative form
 #
-# One time step (the summary of the note):
-#   0. uoo <- uo, uo <- u            the two previous levels
-#   1. a   = gam1 uo + gam2 uoo      node-wise; the note's L2 projection gives
-#                                    the same field (all three are in V_u)
-#   2. ut  momentum predictor with p~ = p^o, VMS terms and g_ut
-#   3. phat pressure Poisson with the fine-scale term (theta11 tau R, grad q)
-#   4. u   velocity correction, an L2 projection, with (tau R, v) and g_u
-#   5. p   <- p + phat
-# R is the strong residual of the predictor and u~' = -tau R its fine scale;
-#   tau = ((theta21 beta_o/dt)^2 + theta22^2 a.G.a + C_I theta23^2 G:G)^(-1/2)
 #
 # Where the code differs from the note (Finch V2 limits):
 #   - Finch has no element metric tensor: G = (2/hK)^2 I, exact on square
@@ -70,7 +62,11 @@
 #   NS_ORDER (1; 2 = biquadratic, with lap(ut) in R), NS_VMS (1; 0 is plain Galerkin), NS_CI (36; 60 at order 2), NS_CB (Nitsche penalty, 4),
 #   NS_PREG (1e-6), NS_BC (nitsche; strong is for debugging only),
 #   NS_CONVBC (inflow; all puts u^D in the convective wall term on outflow too),
-#   NS_LINEAR (lu, or krylov: BiCGSTAB for ut, CG for phat and u), NS_FRAMES.
+#   NS_LINEAR (lu, or krylov: BiCGSTAB for ut, CG for phat and u), NS_FRAMES,
+#   NS_GRADE (0; beta > 0 grades the cavity or channel mesh toward the walls with
+#   the map x = (1 + tanh(beta (2 xi - 1))/tanh(beta))/2; tau and the Nitsche
+#   penalty then use the element sizes hx, hy of each direction, G = diag(4/hx^2,
+#   4/hy^2), in place of the single size hK).
 # Run with ./run.sh; FINCH_TARGET picks the Julia or the MLIR target (../common.jl).
 #==============================================================================#
 
@@ -154,6 +150,13 @@ if CASE == "tgv3d"
 end
 
 const DX     = 1.0 / NEL
+# Mesh grading toward the walls (cavity: x and y; channel: y). The element size of a
+# graded direction is the derivative of the map times the uniform size, a smooth
+# function of the position: h(x) = beta (1 - ((2x - 1) tanh(beta))^2) / (n tanh(beta)).
+const GRADE  = envf("NS_GRADE", 0.0)
+GRADE == 0 || CASE in ("cavity", "channel") || error("NS_GRADE is for the cavity and channel cases")
+grade_map(xi)  = 0.5 * (1 + tanh(GRADE * (2xi - 1)) / tanh(GRADE))
+grade_size(x)  = GRADE * (1 - ((2x - 1) * tanh(GRADE))^2) / (NEL * tanh(GRADE))
 const S_CONV = envf("NS_S", 0.5)
 const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1 or 2")
 const EXTRAP = envi("NS_EXTRAP", 2); EXTRAP in (1, 2) || error("NS_EXTRAP must be 1 or 2")
@@ -190,6 +193,10 @@ elseif PERIODIC
     mesh(MESH_QUAD; elsperdim = NEL, periodic = (:x, :y))
 else
     m = mesh(MESH_QUAD; elsperdim = (round(Int, LX * NEL), NEL))
+    if GRADE > 0
+        CASE == "cavity" && (m.nodes[1, :] .= grade_map.(m.nodes[1, :]))
+        m.nodes[2, :] .= grade_map.(m.nodes[2, :])
+    end
     m.nodes[1, :] .*= LX       # the built-in mesh is the unit square: stretch it
 end
 function_space(order = ORDER)
@@ -260,7 +267,17 @@ const DIVV = sumi(j -> "grad(v)[$j, $j]")
 const DIVA = sumi(j -> "grad(a)[$j, $j]")
 const ALPHA  = "(th21*b0*idt)"                # alpha of the note
 const IALPHA = "(th24/$ALPHA)"                # theta24/alpha
-const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*$(16 * D)/(hK*hK*hK*hK), -0.5))"
+# Uniform mesh: G = (2/hK)^2 I. Graded mesh: G = diag(4/hx^2, 4/hy^2), so
+# a.G.a = 4 (a1^2/hx^2 + a2^2/hy^2) and G:G = 16 (1/hx^4 + 1/hy^4); the Nitsche
+# penalty uses the element size normal to the wall (hx on xmin, xmax; hy on ymin, ymax).
+if GRADE > 0
+    coefficient("hx", CASE == "cavity" ? ((x, y, z, t) -> grade_size(x)) : DX)
+    coefficient("hy", (x, y, z, t) -> grade_size(y))
+end
+const TAU = GRADE > 0 ?
+    "(vms*pow($ALPHA*$ALPHA + th22*th22*4*(a[1]*a[1]/(hx*hx) + a[2]*a[2]/(hy*hy)) + ci*th23*th23*16*(1/(hx*hx*hx*hx) + 1/(hy*hy*hy*hy)), -0.5))" :
+    "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*$(16 * D)/(hK*hK*hK*hK), -0.5))"
+hb(b) = GRADE > 0 ? (b in (1, 2) ? "hx" : "hy") : "hK"     # h_b of the Nitsche penalty on boundary b
 # R_i: strong residual of the momentum predictor for the predicted velocity w
 # (the unknown in the predictor, the solved field after it); p is p~ = p^o
 resid(i, w) = "(th21*idt*(b0*$w[$i] + b1*uo[$i] + b2*uoo[$i])" *
@@ -299,7 +316,7 @@ for b in BIDS
         global f_ut *= " + th22*$conv*ds($b)" *
             " - th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*normal[$j]*v[$i]") * "*ds($b)" *
             " - th23*" * sumij((i, j) -> "grad(v)[$i, $j]*normal[$j]*(ut[$i] - uD$b[$i])") * "*ds($b)" *
-            " + cb*th23/hK*(dot(ut, v) - dot(uD$b, v))*ds($b)" *
+            " + cb*th23/$(hb(b))*(dot(ut, v) - dot(uD$b, v))*ds($b)" *
             " + th24*p*" * ndot("v") * "*ds($b)"
     end                                        # strong: v = 0 there, no surface term
 end
@@ -318,7 +335,7 @@ for b in BIDS
     if PD[b] !== nothing                       # Nitsche for phat = PD[b]
         global f_ph *= " - th11*$IALPHA*dot(grad(phat), normal)*v*ds($b)" *
             " - th11*$IALPHA*dot(grad(v), normal)*(phat - $(PD[b]))*ds($b)" *
-            " + cb*th11*$IALPHA/hK*(phat - $(PD[b]))*v*ds($b)"
+            " + cb*th11*$IALPHA/$(hb(b))*(phat - $(PD[b]))*v*ds($b)"
     end
 end
 weak_form(phat, f_ph)
@@ -348,7 +365,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("du2",     sumi(i -> "(u[$i] - uo[$i])*(u[$i] - uo[$i])")),
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
-println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, grade = $GRADE, LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR")
 t0 = time()
 solve()
