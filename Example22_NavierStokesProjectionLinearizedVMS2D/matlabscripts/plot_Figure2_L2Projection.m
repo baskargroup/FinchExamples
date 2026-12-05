@@ -28,7 +28,7 @@ title(ax, 'Taylor-Green 32^2: kinetic energy');
 if conv
 ax = nexttile(tl); hold(ax, 'on');
 F = exp(-8*pi^2/Re); rel = @(e) e(3) / (F/sqrt(2));
-n0 = [16 32 64 128]; r0 = {'tgv_16_none', 'tgv_32', 'tgv_64', 'tgv_128'};
+n0 = [16 32 64 128]; r0 = {'tgv_16_none', 'tgv_32', 'TGV2D_N64_ViscousTerm/TGV2D_Re100_CPU_S0P5_N64_NoVisc', 'tgv_128'};
 n1 = [16 32 64 128 256]; r1 = {'TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N16', 'TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N32', 'TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N64', 'TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N128', 'TGV2D_Re100_Convergence/TGV2D_Re100_GPU_S0P5_N256'};
 e0 = cellfun(@(r) rel(N(r, 'error.csv')), r0); e1 = cellfun(@(r) rel(N(r, 'error.csv')), r1);
 loglog(ax, 1./n0, e0, 'o--', 'Color', red, 'LineWidth', 2.5, 'MarkerSize', 10, 'MarkerFaceColor', red, 'DisplayName', 'no viscous term');

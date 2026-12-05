@@ -6,7 +6,7 @@ S = plot_style();
 here = fileparts(mfilename('fullpath'));
 Re = 100; F = exp(-8*pi^2/Re); k = 2*pi;
 [Xq, Yq] = meshgrid(linspace(0, 1, 257));
-runs = {'', 'TGV2D_Re100_Convergence/TGV2D_Re100_CPU_S0P5_N64', 'tgv_64'}; names = {'Exact', 'L^2-projected viscous term', 'No viscous term'};
+runs = {'', 'TGV2D_N64_ViscousTerm/TGV2D_Re100_CPU_S0P5_N64_L2Proj', 'TGV2D_N64_ViscousTerm/TGV2D_Re100_CPU_S0P5_N64_NoVisc'}; names = {'Exact', 'L^2-projected viscous term', 'No viscous term'};
 fig = S.figure(1750, 560);
 tl = tiledlayout(fig, 1, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
 wmax = 2*k*F;                                   % exact peak vorticity at t = 1
