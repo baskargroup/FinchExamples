@@ -5,7 +5,7 @@ clc; close all; clear;
 setenv('CDI_FS', '22');
 S = plot_style();
 here = fileparts(mfilename('fullpath'));
-runs = {'tgv3d_16_gpu2', 'tgv3d_32_gpu2', 'tgv3d_64_gpu2', 'tgv3d_96_gpu2'}; names = {'$16^3$', '$32^3$', '$64^3$', '$96^3$'};
+runs = {'TGV3D_Re100_Convergence/TGV3D_Re100_GPU_S0P5_N16', 'TGV3D_Re100_Convergence/TGV3D_Re100_GPU_S0P5_N32', 'TGV3D_Re100_Convergence/TGV3D_Re100_GPU_S0P5_N64', 'TGV3D_Re100_Convergence/TGV3D_Re100_GPU_S0P5_N96'}; names = {'$16^3$', '$32^3$', '$64^3$', '$96^3$'};
 keep = cellfun(@(r) isfile(fullfile(here, '..', 'output', 'nova', r, 'tgv3d.csv')), runs);
 runs = runs(keep); names = names(keep);
 C = [230 159 0; 0 158 115; 0 114 178; 213 94 0]/255;      % Okabe-Ito: orange, bluish green, blue, vermillion

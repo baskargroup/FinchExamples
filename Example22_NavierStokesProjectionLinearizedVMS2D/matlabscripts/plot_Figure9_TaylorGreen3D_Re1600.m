@@ -8,7 +8,7 @@ clc; close all; clear;
 setenv('CDI_FS', '20');
 S = plot_style();
 here = fileparts(mfilename('fullpath'));
-runs = {'tgv3d_64_re1600', 'tgv3d_96_re1600_a100', 'tgv3d_64_re1600_dt01', 'tgv3d_48_re1600_fsu0', 'tgv3d_64_re1600_fsu0_gpu'};
+runs = {'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P049', 'tgv3d_96_re1600_a100', 'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P0049', 'tgv3d_48_re1600_fsu0', 'tgv3d_64_re1600_fsu0_gpu'};
 names = {'in u, 64^3', 'in u, 96^3', 'in u, 64^3, \Deltat / 10', 'out of u, 48^3', 'out of u, 64^3'};
 R = S.ramp(4); B = [0.80 0.25 0.20; 0.55 0.10 0.10; 0.95 0.55 0.35];
 C = [B; R(3,:); R(4,:)]; ls = {'-', '-', '--', '-', '-'};

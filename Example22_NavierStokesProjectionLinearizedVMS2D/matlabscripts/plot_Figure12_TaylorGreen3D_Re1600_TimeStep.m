@@ -7,7 +7,7 @@ setenv('CDI_FS', '20');
 S = plot_style();
 here = fileparts(mfilename('fullpath'));
 nova = fullfile(here, '..', 'output', 'nova');
-runs = {'tgv3d_64_re1600', 'tgv3d_64_re1600_dt01', 'tgv3d_64_re1600_paperdt'};
+runs = {'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P049', 'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P0049', 'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P001'};
 names = {'\Deltat = 0.049', '\Deltat = 0.0049', '\Deltat = 0.001'};
 C = [230 159 0; 0 158 115; 0 114 178]/255;            % Okabe-Ito: orange, bluish green, blue
 fig = S.figure(1500, 540);

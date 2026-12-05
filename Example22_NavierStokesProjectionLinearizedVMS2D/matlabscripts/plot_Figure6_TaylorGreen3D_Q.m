@@ -1,11 +1,11 @@
 % Figure 6: 3D Taylor-Green vortex, iso-surfaces of the Q-criterion coloured
 % by the velocity magnitude, at selected snapshots of fields3d.bin.
-%   CDI_OUTDIR  results folder relative to the example (default output/nova/tgv3d_64_re1600)
+%   CDI_OUTDIR  results folder relative to the example (default output/nova/TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P049)
 %   TGV_FRAMES  snapshot indices (default: 4 spread over the run), TGV_Q the iso-value
 %               in units of (U/L)^2 (default 0.5), TGV_NAME the output file name.
 clc; close all; clear;
 here = fileparts(mfilename('fullpath'));
-d = getenv('CDI_OUTDIR'); if isempty(d), d = 'output/nova/tgv3d_64_re1600'; end
+d = getenv('CDI_OUTDIR'); if isempty(d), d = 'output/nova/TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P049'; end
 d = fullfile(here, '..', d);
 fid = fopen(fullfile(d, 'fields3d.bin')); hdr = fread(fid, 2, 'int32'); N = hdr(1); ns = hdr(2);
 xyz = fread(fid, [N 3], 'single'); U = fread(fid, [N 3*ns], 'single'); fclose(fid);
