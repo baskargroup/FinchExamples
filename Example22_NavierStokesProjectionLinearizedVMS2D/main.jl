@@ -231,14 +231,16 @@ coefficient("th23", 1.0 / RE); coefficient("th24", 1.0)
 coefficient("s", S_CONV); coefficient("idt", 1.0 / DT)
 coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
 # NS_FSCORR=0 (diagnostic): the fine scale u~' = -tau R only in the predictor, not in the
-# pressure Poisson equation and the velocity correction (the note keeps it in both: 1)
+# pressure Poisson equation (the note keeps it there: 1)
 coefficient("fsc", envf("NS_FSCORR", 1.0))
-# NS_FSU: the fine scale in the corrected velocity. 1 (default): the note's form,
-# u = ut - grad(phat)/alpha - tau R. 0 (diagnostic): the fine scale stays in the pressure
-# Poisson equation (where it stabilizes the pressure) but is not added to the corrected
-# velocity; in under-resolved flows (box decay, 3D Taylor-Green at Re = 1600) this
-# variant keeps the kinetic energy that the note's form loses at large time steps.
-coefficient("fsu", envf("NS_FSU", 1.0))
+# NS_FSU: the fine scale in the corrected velocity. 0 (default): the note's form,
+# u = ut - grad(phat)/alpha; the fine scale acts in the predictor and in the pressure
+# Poisson equation (where it stabilizes the pressure) and is not added to the corrected
+# velocity. 1: the earlier version of the note (its Appendix A), u = ut - grad(phat)/alpha
+# - tau R; the fine scale then comes back through the time derivative, and in
+# under-resolved flows (box decay, 3D Taylor-Green at Re = 1600) the results depend on
+# the time step. The Nova runs up to 2026-12-05 used 1.
+coefficient("fsu", envf("NS_FSU", 0.0))
 coefficient("preg", PINNED ? PREG_REL * DT / DX^2 : 0.0)
 # BDF and extrapolation coefficients: first order on the first step (the solves
 # of step n see t = n*dt), the chosen order after
@@ -381,7 +383,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
 println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, grade = $GRADE (sizes $(GRADEH ? "hx, hy" : "hK")), LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 1.0)), linear = $LINEAR, solvers = $SOLVERS")
+        "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 0.0)), linear = $LINEAR, solvers = $SOLVERS")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
