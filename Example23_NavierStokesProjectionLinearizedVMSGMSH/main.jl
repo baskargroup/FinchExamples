@@ -1,0 +1,315 @@
+#==============================================================================#
+# Example 23: flow past a cylinder on an unstructured Gmsh mesh.
+#
+# The method of Example 22 (projection method, linearized convective term with
+# the blend s, BDF, VMS stabilization) on a triangle mesh that Finch imports
+# from Gmsh. The Dirichlet velocity is imposed on the nodes (strong) by default;
+# Nitsche's method is an option, for all or for some of the boundaries.
+#
+# Case: the 2D benchmark of Schaefer and Turek (1996). Channel [0, 2.2] x [0, 0.41],
+# cylinder of diameter D = 0.1 centred at (0.2, 0.2), nu = 0.001, density 1.
+#   inlet     u = 4 Um y (H - y)/H^2, v = 0; mean velocity Ub = 2 Um/3
+#   walls, cylinder   u = 0
+#   outlet    zero normal gradient of the velocity, pressure correction 0
+#   Re = Ub D/nu: 20 (steady, Ub = 0.2) and 100 (vortex shedding, Ub = 1)
+# Output: drag and lift coefficients c = 2 F/(Ub^2 D) against time, the pressure
+# difference between the front and rear points of the cylinder, and the fields.
+#
+# Mesh: meshes/cylinder.geo, meshed by Gmsh inside Finch (linear triangles).
+# Its physical curves are the boundaries, used here by their tags:
+#   1 Inlet, 2 Outlet, 3 Walls, 4 Cylinder.
+#
+# Scheme (the P2 note; see main.jl of Example 22 for the details):
+#   - velocity correction u = ut - (theta24/alpha) grad(phat), no fine scale
+#     (NS_FSU=1: the earlier version with the fine scale, Appendix A of the note)
+#   - tau from the element metric tensor of Finch (`metric`), valid on triangles
+#   - viscous term of the residual from the L2-projected gradients (NS_VISCR=proj)
+#   - h_b of the Nitsche penalty is hK (`metric` is not available in surface integrals)
+#
+# Status (2026-12-06, mesh hc = 0.004, hf = 0.03, 5721 nodes), Re = 100, dt = 0.002:
+#   - strong velocity on inlet, walls and cylinder, Nitsche for phat = 0 at the outlet (the
+#     default): drag maximum 3.128, lift maximum 0.948, Strouhal number 0.301
+#   - Nitsche on all three (NS_BC=nitsche): C_b = 4 oscillates at the cylinder and grows;
+#     C_b = 16 is stable there, but the flow slips along the walls in the coarse part of the
+#     mesh and the pressure drifts. Not a valid result yet.
+#
+# Environment variables:
+#   NS_RE      Reynolds number Ub D/nu (20)
+#   NS_HC      element size on the cylinder (0.004);  NS_HF  far from it (0.03)
+#   NS_T       final time (default 2 * 2.2/Ub);  NS_DT  time step (default 0.5 hc/Ub)
+#   NS_RAMP    time over which the inflow rises from 0 (0: from the first step)
+#   NS_S       blend of the convective term (0.5);  NS_BDF 1 or 2 (2)
+#   NS_CI, NS_CB, NS_VMS, NS_FSU, NS_VISCR (proj | none), NS_FRAMES
+#   NS_BC      strong (default): Dirichlet velocity on the nodes of ut and u | nitsche
+#   NS_STRONG  the boundaries with the strong form, the others get Nitsche; overrides NS_BC
+#              (NS_STRONG=Inlet,Walls: Nitsche on the cylinder only)
+#   NS_PBC     nitsche (default) | strong: phat = 0 on the nodes of the outlet
+#   NS_OUTBACK 1 (default): at the outlet the convective surface term acts only where the flow
+#              leaves (a.n > 0); 0: everywhere (Example 22). Whether it is needed is not tested.
+#   NS_SOLVERS default (LU on the Julia target) | split (BiCGSTAB(l), CG; Jacobi)
+#==============================================================================#
+
+include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
+
+const CASE = "cylinder"
+const D = 2
+const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
+const PROJ_DIR = joinpath(OUT_DIR, "finch")
+mkpath(PROJ_DIR)
+
+envf(k, d) = parse(Float64, get(ENV, k, string(d)))
+envi(k, d) = parse(Int, get(ENV, k, string(d)))
+
+# ---- case parameters -----------------------------------------------------------
+const NU, DCYL, HCH, LCH = 0.001, 0.1, 0.41, 2.2
+const RE    = envf("NS_RE", 20.0)
+const UB    = RE * NU / DCYL                 # mean inflow velocity
+const UM    = 1.5 * UB                       # maximum inflow velocity
+const HC    = envf("NS_HC", 0.004)
+const HF    = envf("NS_HF", 0.03)
+const T_END = envf("NS_T", 2 * LCH / UB)
+const RAMP  = envf("NS_RAMP", 0.0)
+# (Finch traces the functions symbolically: ifelse, not a branch on t)
+ramp(t) = RAMP > 0 ? ifelse(t < RAMP, sin(0.5pi * t / RAMP)^2, 1.0) : 1.0
+inflow(x, y, t) = ramp(t) * 4 * UM * y * (HCH - y) / HCH^2
+zerof(x, y, t) = 0.0
+# boundaries by Gmsh tag. UD[b]: Dirichlet velocity (two functions of x, y, t) or nothing
+# for zero normal gradient. PD[b]: Dirichlet value of the pressure correction or nothing.
+const BIDS  = [1, 2, 3, 4]
+const BNAME = Dict(1 => "Inlet", 2 => "Outlet", 3 => "Walls", 4 => "Cylinder")
+const UD = Dict{Int, Any}(1 => (inflow, zerof), 2 => nothing, 3 => (zerof, zerof), 4 => (zerof, zerof))
+const PD = Dict{Int, Any}(1 => nothing, 2 => 0.0, 3 => nothing, 4 => nothing)
+const CYL = 4
+
+const S_CONV = envf("NS_S", 0.5)
+const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1 or 2")
+const EXTRAP = envi("NS_EXTRAP", 2); EXTRAP in (1, 2) || error("NS_EXTRAP must be 1 or 2")
+const VMS    = envf("NS_VMS", 1.0)
+const CI     = envf("NS_CI", 36.0)
+const CB     = envf("NS_CB", 16.0)   # Nitsche constant; 4 (Example 22) oscillates at the cylinder at Re = 100
+const VISCR  = get(ENV, "NS_VISCR", "proj"); VISCR in ("proj", "none") || error("NS_VISCR must be proj or none")
+const OUTBACK = envi("NS_OUTBACK", 1) == 1   # outlet: convective surface term only where the flow leaves
+const DT_ASK = envf("NS_DT", 0.5 * HC / UB)
+const NSTEPS = ceil(Int, T_END / DT_ASK - 1e-9)
+const DT     = T_END / NSTEPS
+
+# ---- Finch set-up ----------------------------------------------------------------
+ctx = init_finch("nscyl2d"; verbose = false,
+                 finch_solver_kwargs(:lu; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
+                 target = finch_target("nscyl", PROJ_DIR))
+
+# the geometry file with the two element sizes of this run
+geo = read(joinpath(@__DIR__, "meshes", "cylinder.geo"), String)
+geo = replace(geo, r"^hc = [^;]*;"m => "hc = $HC;", r"^hf = [^;]*;"m => "hf = $HF;")
+const GEO = joinpath(OUT_DIR, "cylinder.geo")
+write(GEO, geo)
+mesh(GEO)
+function_space(order = 1)
+
+u    = variable("u";   kind = VAR_VECTOR)     # velocity
+uo   = variable("uo";  kind = VAR_VECTOR)     # u^o
+uoo  = variable("uoo"; kind = VAR_VECTOR)     # u^oo
+a    = variable("a";   kind = VAR_VECTOR)     # convecting velocity
+ut   = variable("ut";  kind = VAR_VECTOR)     # predicted velocity u~
+GA   = [variable("ga$i"; kind = VAR_VECTOR) for i in 1:D]   # ga_i: projected grad(a_i)
+phat = variable("phat")                       # pressure correction
+p    = variable("p")                          # pressure (p~ of the next step)
+test_symbol("v")
+
+for w in (u, uo, uoo, a, ut)
+    initial(w, [0.0 for i in 1:D])            # from rest
+end
+initial(p, 0.0)
+
+const DIRICHLET = [b for b in BIDS if UD[b] !== nothing]
+# Dirichlet velocity: imposed on the nodes of ut and u (strong, the default) or Nitsche's method.
+# NS_BC=nitsche: Nitsche on every Dirichlet boundary. NS_STRONG: the boundaries with the strong
+# form, by name, the others get Nitsche (NS_STRONG=Inlet,Walls: Nitsche on the cylinder only).
+const BCKIND = get(ENV, "NS_BC", "strong"); BCKIND in ("nitsche", "strong") || error("NS_BC must be nitsche or strong")
+const STRONG = haskey(ENV, "NS_STRONG") ? [b for b in DIRICHLET if BNAME[b] in strip.(split(ENV["NS_STRONG"], ","))] :
+               BCKIND == "strong" ? copy(DIRICHLET) : Int[]
+for n in strip.(split(get(ENV, "NS_STRONG", ""), ","))
+    (n == "" || n in (BNAME[b] for b in DIRICHLET)) || error("NS_STRONG: $n is not a Dirichlet boundary (Inlet, Walls, Cylinder)")
+end
+for b in STRONG, w in (ut, u), i in 1:D
+    boundary(w[i], b, BC_DIRICHLET, (x, y, z, t) -> UD[b][i](x, y, t))
+end
+
+# NS_PBC=strong: the Dirichlet value of the pressure correction (outlet) imposed on the nodes
+# instead of Nitsche's method
+const PBCKIND = get(ENV, "NS_PBC", "nitsche"); PBCKIND in ("nitsche", "strong") || error("NS_PBC must be nitsche or strong")
+if PBCKIND == "strong"
+    for b in BIDS
+        PD[b] === nothing || boundary(phat, b, BC_DIRICHLET, PD[b])
+    end
+end
+
+# theta coefficients (dimensional form: density 1, viscosity nu)
+coefficient("th11", 1.0); coefficient("th21", 1.0); coefficient("th22", 1.0)
+coefficient("th23", NU); coefficient("th24", 1.0)
+coefficient("s", S_CONV); coefficient("idt", 1.0 / DT)
+coefficient("vms", VMS); coefficient("ci", CI); coefficient("cb", CB)
+coefficient("fsu", envf("NS_FSU", 0.0))       # 1: fine scale in the corrected velocity (earlier version)
+# BDF and extrapolation coefficients: first order on the first step, the chosen order after
+stepcoef(lo, hi, second) = second ? ((x, y, z, t) -> ifelse(t < 1.5 * DT, lo, hi)) : lo
+coefficient("b0", stepcoef( 1.0,  1.5, BDF == 2))
+coefficient("b1", stepcoef(-1.0, -2.0, BDF == 2))
+coefficient("b2", stepcoef( 0.0,  0.5, BDF == 2))
+coefficient("gam1", stepcoef(1.0,  2.0, EXTRAP == 2))
+coefficient("gam2", stepcoef(0.0, -1.0, EXTRAP == 2))
+for b in DIRICHLET
+    coefficient("uD$b", [(x, y, z, t) -> UD[b][i](x, y, t) for i in 1:D])
+end
+
+time_interval(T_END)
+const NFRAMES = envi("NS_FRAMES", 40)
+time_stepper(STEP_EULER_IMPLICIT; Nsteps = NSTEPS, store_trajectory = true,
+             snapshot_every = max(1, NSTEPS ÷ NFRAMES))
+
+# ---- weak forms ------------------------------------------------------------------
+# Index convention: grad(w)[i, j] = d w_i / d x_j
+IJ = [(i, j) for i in 1:D for j in 1:D]
+sumij(f) = "(" * join((f(i, j) for (i, j) in IJ), " + ") * ")"
+sumi(f)  = "(" * join((f(i) for i in 1:D), " + ") * ")"
+comps(f) = Tuple(f(i) for i in 1:D)
+
+const DIVV = sumi(j -> "grad(v)[$j, $j]")
+const DIVA = sumi(j -> "grad(a)[$j, $j]")
+const ALPHA  = "(th21*b0*idt)"                # alpha of the note
+const IALPHA = "(th24/$ALPHA)"                # theta24/alpha
+# tau of the note with Finch's element metric, `metric` = G_ij = d(xi_k)/d(x_i) d(xi_k)/d(x_j)
+const AGA = join(["a[$i]*metric[$i,$j]*a[$j]" for i in 1:D for j in 1:D], " + ")
+const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*($AGA) + ci*th23*th23*(metric*metric), -0.5))"
+const HB  = "hK"                              # h_b of the Nitsche penalty
+# R_i: strong residual of the momentum predictor for the predicted velocity w
+resid(i, w) = "(th21*idt*(b0*$w[$i] + b1*uo[$i] + b2*uoo[$i])" *
+              " + s*th22*" * sumi(j -> "grad($w[$i]*a[$j])[$j]") *
+              " + (1 - s)*th22*" * sumi(j -> "a[$j]*grad($w)[$i, $j]") *
+              (VISCR == "proj" ? " - th23*" * sumi(j -> "grad(ga$i)[$j, $j]") : "") *
+              " + th24*grad(p)[$i])"
+const ADOTN = sumi(j -> "a[$j]*normal[$j]")
+ndot(w) = sumi(j -> "$w[$j]*normal[$j]")
+
+# 1. projected gradient of the convecting velocity (viscous term of R)
+for i in 1:D
+    weak_form(GA[i], "dot(ga$i, v) - " * sumi(j -> "grad(a)[$i, $j]*v[$j]"))
+end
+
+# 2. momentum predictor (stabilized form of the note)
+f_ut = "th21*idt*(b0*dot(ut, v) + b1*dot(uo, v) + b2*dot(uoo, v))" *
+       " - th22*" * sumij((i, j) -> "ut[$i]*a[$j]*grad(v)[$i, $j]") *
+       " - (1 - s)*th22*$DIVA*dot(ut, v)" *
+       " + th22*$TAU*" * sumij((i, j) -> resid(i, "ut") * "*a[$j]*grad(v)[$i, $j]") *
+       " + (1 - s)*th22*$TAU*$DIVA*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+       " + th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*grad(v)[$i, $j]") *
+       " - th24*p*$DIVV"
+for b in BIDS
+    if UD[b] === nothing                       # zero normal gradient
+        # convective term: a.n where the flow leaves; NS_OUTBACK=1 (default) drops it where the
+        # flow enters through the outlet (a.n < 0), where it adds energy: -1/2 |a.n| |ut|^2 becomes
+        # +1/2 |a.n| |ut|^2 in the energy balance. NS_OUTBACK=0 keeps a.n everywhere (Example 22).
+        an = OUTBACK ? "max($ADOTN, 0)" : ADOTN
+        global f_ut *= " + th22*$an*dot(ut, v)*ds($b) + th24*p*" * ndot("v") * "*ds($b)"
+    elseif !(b in STRONG)                      # Nitsche (strong: v = 0 there, no surface term); convection: uD where a.n < 0, ut where a.n > 0
+        global f_ut *= " + th22*(min($ADOTN, 0)*dot(uD$b, v) + max($ADOTN, 0)*dot(ut, v))*ds($b)" *
+            " - th23*" * sumij((i, j) -> "grad(ut)[$i, $j]*normal[$j]*v[$i]") * "*ds($b)" *
+            " - th23*" * sumij((i, j) -> "grad(v)[$i, $j]*normal[$j]*(ut[$i] - uD$b[$i])") * "*ds($b)" *
+            " + cb*th23/$HB*(dot(ut, v) - dot(uD$b, v))*ds($b)" *
+            " + th24*p*" * ndot("v") * "*ds($b)"
+    end
+end
+weak_form(ut, f_ut)
+
+# 3. pressure Poisson for the correction
+f_ph = "th11*$IALPHA*dot(grad(phat), grad(v)) - th11*dot(ut, grad(v))" *
+       " + th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]")
+for b in BIDS
+    global f_ph *= " + th11*" * ndot("ut") * "*v*ds($b)"
+    if PD[b] !== nothing && PBCKIND == "nitsche"   # Nitsche for phat = PD[b] (strong: q = 0 there)
+        global f_ph *= " - th11*$IALPHA*dot(grad(phat), normal)*v*ds($b)" *
+            " - th11*$IALPHA*dot(grad(v), normal)*(phat - $(PD[b]))*ds($b)" *
+            " + cb*th11*$IALPHA/$HB*(phat - $(PD[b]))*v*ds($b)"
+    end
+end
+weak_form(phat, f_ph)
+
+# 4. velocity correction
+f_u = "dot(u, v) - dot(ut, v) + fsu*$TAU*" * sumi(i -> resid(i, "ut") * "*v[$i]") *
+      " - $IALPHA*phat*$DIVV"
+for b in BIDS
+    b in STRONG && continue
+    global f_u *= " + $IALPHA*phat*" * ndot("v") * "*ds($b)"
+end
+weak_form(u, f_u)
+
+const SOLVERS = get(ENV, "NS_SOLVERS", "default"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
+gas = VISCR == "proj" ? Tuple(GA) : ()
+if SOLVERS == "split"
+    spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
+    solves = (with(ut; linear = spl(:bicgstabl)), with(phat; linear = spl(:cg)), with(u; linear = spl(:cg)))
+    gas = Tuple(with(g; linear = spl(:cg)) for g in gas)
+else
+    solves = (ut, phat, u)
+end
+# force of the fluid on the cylinder: F_i = -int (sigma n)_i ds, sigma = -p I + nu (grad u + grad u^T),
+# n the outward normal of the fluid domain (into the cylinder)
+force(i) = "-(-p*normal[$i] + th23*" * sumi(j -> "(grad(u)[$i, $j] + grad(u)[$j, $i])*normal[$j]") * ")*ds($CYL)"
+step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i]")),
+              update(a => comps(i -> "gam1*uo[$i] + gam2*uoo[$i]")),
+              gas...,
+              solves...,
+              update(p => "p + phat"),
+              monitor("kinetic", "0.5*dot(u, u)"),
+              monitor("div2",    sumi(j -> "grad(u)[$j, $j]") * "*" * sumi(j -> "grad(u)[$j, $j]")),
+              monitor("du2",     sumi(i -> "(u[$i] - uo[$i])*(u[$i] - uo[$i])")),
+              monitor("fx", force(1)),
+              monitor("fy", force(2)))
+
+println("case $CASE: Re = $RE, Ub = $UB, hc = $HC, hf = $HF, nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
+        "dt = $DT, steps = $NSTEPS, T = $T_END, ramp = $RAMP, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+        "vms = $VMS, C_I = $CI, C_b = $CB, strong velocity on $(isempty(STRONG) ? "none" : join((BNAME[b] for b in STRONG), ", ")), Nitsche on $(length(STRONG) == length(DIRICHLET) ? "none" : join((BNAME[b] for b in DIRICHLET if !(b in STRONG)), ", ")), pressure bc = $PBCKIND, outlet backflow term = $(OUTBACK ? "off" : "on"), viscous term of R = $VISCR, fine scale in the corrected velocity = $(envf("NS_FSU", 0.0)), solvers = $SOLVERS")
+t0 = time()
+solve()
+finch_run!(ctx, u, p)
+println("run time = ", round(time() - t0, digits = 1), " s")
+
+# ---- output ---------------------------------------------------------------------
+x = ctx.grid.nodes[1, :]; y = ctx.grid.nodes[2, :]; N = length(x)
+times, fields = read_snapshots(PROJ_DIR)
+abs(times[end] - T_END) <= 1e-5 * T_END || error("the last snapshot is at t = $(times[end]), not the final time T = $T_END")
+UX = fields["u"][1:N, :]; UY = fields["u"][N+1:2N, :]     # vector fields are component-blocked
+P  = fields["p"]
+write_timeseries(OUT_DIR, "ux", [x y], UX)
+write_timeseries(OUT_DIR, "uy", [x y], UY)
+write_timeseries(OUT_DIR, "p", [x y], P)
+write_snapshot_times(OUT_DIR, times)
+writedlm(joinpath(OUT_DIR, "elements.csv"), permutedims(ctx.grid.loc2glb), ',')   # triangles: three node numbers per row
+
+# forces.csv: t, drag coefficient, lift coefficient (c = 2 F/(Ub^2 D))
+# history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2/dt
+mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
+t_m = mon[:, 2]
+ke, div2, du2, fx, fy = (mon[:, k] for k in 3:7)
+cd_ = 2 .* fx ./ (UB^2 * DCYL); cl = 2 .* fy ./ (UB^2 * DCYL)
+writedlm(joinpath(OUT_DIR, "forces.csv"), [t_m cd_ cl], ',')
+writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
+# pressure difference between the front (0.15, 0.2) and rear (0.25, 0.2) points of the cylinder
+node_at(xp, yp) = argmin((x .- xp) .^ 2 .+ (y .- yp) .^ 2)
+kf, kr = node_at(0.15, 0.2), node_at(0.25, 0.2)
+dp = P[kf, end] - P[kr, end]
+println("kinetic energy at the end = ", ke[end])
+println("||div u||_2 at the end = ", sqrt(div2[end]))
+println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
+println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
+println("drag coefficient at the end = ", cd_[end], "; lift coefficient at the end = ", cl[end])
+println("pressure difference front - rear at the end = ", dp)
+half = findall(t_m .>= 0.5 * T_END)
+println("second half of the run: drag coefficient min, max = ", minimum(cd_[half]), ", ", maximum(cd_[half]),
+        "; lift coefficient min, max = ", minimum(cl[half]), ", ", maximum(cl[half]))
+# Strouhal number D f/Ub from the upward zero crossings of the lift coefficient about its mean
+clm = cl[half] .- sum(cl[half]) / length(half); th = t_m[half]
+up = [th[k] - clm[k] * (th[k+1] - th[k]) / (clm[k+1] - clm[k]) for k in 1:length(th)-1 if clm[k] < 0 && clm[k+1] >= 0]
+if length(up) >= 3 && maximum(abs.(clm)) > 1e-3
+    println("Strouhal number = ", DCYL * (length(up) - 1) / (up[end] - up[1]) / UB, " (", length(up) - 1, " periods)")
+end
+println(length(times), " snapshots written")
