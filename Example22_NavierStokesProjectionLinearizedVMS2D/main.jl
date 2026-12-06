@@ -32,8 +32,9 @@
 #
 # Cases (CDI_CASE, as in the other examples):
 #   cavity  lid-driven cavity on the unit square, lid u = (1, 0), Re = 100,
-#           from rest to the steady state; centreline velocities against
-#           Ghia, Ghia and Shin, JCP 48 (1982) 387.
+#           from rest to the steady state; the centreline velocities are written
+#           to centerline_u.csv and centerline_v.csv (the plot scripts compare them
+#           with Ghia, Ghia and Shin, JCP 48 (1982) 387).
 #   channel plane Poiseuille flow in [0, 4] x [0, 1], Re = 100: parabolic
 #           inflow u = (4y(1 - y), 0) and no-slip walls by Nitsche; outlet
 #           with zero normal velocity gradient (Neumann form of g_ut) and
@@ -428,26 +429,17 @@ println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
 println("max |u| at the end = ", maximum(sqrt.(sum(U[:, end] .^ 2 for U in UC))))
 
 if CASE == "cavity"
-    # centreline profiles (nodes on x = 0.5 and y = 0.5; NEL even) against Ghia
+    # centreline profiles (nodes on x = 0.5 and y = 0.5; NEL even)
     function line(sel, s, f)
         k = findall(sel); o = sortperm(s[k])
         return s[k][o], f[k][o]
     end
-    interp(s, f, q) = (k = clamp(searchsortedlast(s, q), 1, length(s) - 1);
-                       f[k] + (f[k+1] - f[k]) * (q - s[k]) / (s[k+1] - s[k]))
     yl, ul = line(abs.(x .- 0.5) .< 1e-9, y, UX[:, end])
     xl, vl = line(abs.(y .- 0.5) .< 1e-9, x, UY[:, end])
     isempty(yl) && error("no nodes on the centrelines: NS_NEL must be even")
     writedlm(joinpath(OUT_DIR, "centerline_u.csv"), [yl ul], ',')
     writedlm(joinpath(OUT_DIR, "centerline_v.csv"), [xl vl], ',')
     println("min u on x = 0.5: ", minimum(ul), "; min, max v on y = 0.5: ", minimum(vl), ", ", maximum(vl))
-    if RE == 100.0
-        gu = readdlm(joinpath(@__DIR__, "reference_ghia", "ghia_re100_u.csv"), ',')
-        gv = readdlm(joinpath(@__DIR__, "reference_ghia", "ghia_re100_v.csv"), ',')
-        eu = maximum(abs(interp(yl, ul, gu[k, 1]) - gu[k, 2]) for k in 2:size(gu, 1)-1)   # interior points
-        ev = maximum(abs(interp(xl, vl, gv[k, 1]) - gv[k, 2]) for k in 2:size(gv, 1)-1)
-        println("max difference from Ghia (Re = 100): u on x = 0.5: ", eu, ", v on y = 0.5: ", ev)
-    end
 end
 if CASE == "channel"
     # profile at x = 3 against 4y(1 - y); pressure along y = 0.5 against the slope -8/Re

@@ -12,8 +12,10 @@ x = Ut(:,1); y = Ut(:,2); ux = Ut(:,end); uy = Vt(:,end);
 Fx = scatteredInterpolant(x, y, ux, 'linear', 'nearest'); Fy = scatteredInterpolant(x, y, uy, 'linear', 'nearest');
 UX = Fx(Xq, Yq); UY = Fy(Xq, Yq);
 cu = S.load('centerline_u.csv'); cv = S.load('centerline_v.csv');
-gu = readmatrix(fullfile(here, '..', 'reference_ghia', 'ghia_re100_u.csv'));
-gv = readmatrix(fullfile(here, '..', 'reference_ghia', 'ghia_re100_v.csv'));
+% Ghia tables (position, then one column per Reynolds number; the first is Re = 100)
+gref = fullfile(here, '..', 'output', 'nova', 'reference_ghia');
+gu = readmatrix(fullfile(gref, 'ghia_vel_x.curve'), 'FileType', 'text', 'NumHeaderLines', 1);
+gv = readmatrix(fullfile(gref, 'ghia_vel_y.curve'), 'FileType', 'text', 'NumHeaderLines', 1);
 
 fig = S.figure(1700, 540);
 tl = tiledlayout(fig, 1, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
