@@ -10,7 +10,8 @@
 # through --export): CDI_CASE (empty for single-case examples), REF (file in
 # regression/), LOG (the run log relative to the example folder), CDI_NEL etc.
 # as the example reads them, FINCH_TARGET (default julia; mlir_cuda needs a
-# GPU node: --gres=gpu:a100:1 and the cuda module). The job log nova_<jobid>.txt
+# GPU node: --gres=gpu:a100:1 and the cuda module), CLEAN_FINCH=1 (delete the raw solver
+# output of a successful run, needs CDI_OUTDIR). The job log nova_<jobid>.txt
 # stays in the example folder; it ends with the comparer's verdict.
 
 #SBATCH --time=08:00:00
@@ -49,6 +50,11 @@ start=$(date +%s)
 echo "run.sh exit $status after $(( ($(date +%s) - start) / 60 )) min"
 [ "${FINCH_TARGET:-julia}" = "mlir_cuda" ] && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv 2>/dev/null
 [ -f "$LOG" ] || { echo "no run log at $LOG"; exit 1; }
+# CLEAN_FINCH=1: after a successful run delete the generated project with the raw solver
+# output ($CDI_OUTDIR/finch, GBs for 3D runs); the result files next to it are kept.
+if [ "${CLEAN_FINCH:-0}" = "1" ] && [ "$status" = "0" ] && [ -n "$CDI_OUTDIR" ] && [ -d "$CDI_OUTDIR/finch" ]; then
+    rm -rf -- "$CDI_OUTDIR/finch" && echo "deleted $CDI_OUTDIR/finch"
+fi
 echo "--- summary lines of $LOG"
 grep -v -E '^\[|^ *@|^\s*$|Precompil|✓|Finch\]|^ [├└─ ]|^─|Finch has completed|dependenc|precompiled' "$LOG" | tail -20
 if [ -n "$REF" ]; then
