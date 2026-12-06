@@ -15,9 +15,9 @@
 #
 #
 # Where the code differs from the note (Finch V2 limits):
-#   - Finch has no element metric tensor: G = (2/hK)^2 I, exact on square
-#     elements, so a.G.a = 4|a|^2/hK^2 and G:G = 32/hK^4 in 2D.
-#   - h_b of the Nitsche penalty is hK.
+#   - h_b of the Nitsche penalty is hK (hx, hy on a graded mesh): the element
+#     metric tensor of Finch (`metric`, used for tau) is not available in
+#     surface integrals.
 #   - Finch has no tensor-vector product: the surface terms are written per
 #     component.
 #   - Linear elements: the second derivatives of the basis are zero, so the
@@ -67,9 +67,9 @@
 #   NS_SOLVERS (default; split = BiCGSTAB(l) for ut, CG for phat, u and the
 #   gradient projections, on any target),
 #   NS_GRADE (0; beta > 0 grades the cavity or channel mesh toward the walls with
-#   the map x = (1 + tanh(beta (2 xi - 1))/tanh(beta))/2; tau and the Nitsche
-#   penalty then use the element sizes hx, hy of each direction, G = diag(4/hx^2,
-#   4/hy^2), in place of the single size hK; NS_GRADEH=hK keeps hK, a diagnostic).
+#   the map x = (1 + tanh(beta (2 xi - 1))/tanh(beta))/2; the Nitsche penalty
+#   then uses the element size normal to the wall, hx or hy, in place of the
+#   single size hK; NS_GRADEH=hK keeps hK, a diagnostic).
 # Run with ./run.sh; FINCH_TARGET picks the Julia or the MLIR target (../common.jl).
 #==============================================================================#
 
@@ -272,18 +272,19 @@ const DIVV = sumi(j -> "grad(v)[$j, $j]")
 const DIVA = sumi(j -> "grad(a)[$j, $j]")
 const ALPHA  = "(th21*b0*idt)"                # alpha of the note
 const IALPHA = "(th24/$ALPHA)"                # theta24/alpha
-# Uniform mesh: G = (2/hK)^2 I. Graded mesh: G = diag(4/hx^2, 4/hy^2), so
-# a.G.a = 4 (a1^2/hx^2 + a2^2/hy^2) and G:G = 16 (1/hx^4 + 1/hy^4); the Nitsche
-# penalty uses the element size normal to the wall (hx on xmin, xmax; hy on ymin, ymax).
-# NS_GRADEH=hK (diagnostic): keep the single size hK on the graded mesh.
+# tau of the note with Finch's element metric, `metric` = G_ij = d(xi_k)/d(x_i) d(xi_k)/d(x_j)
+# (xi in [-1, 1]; (2/h)^2 I on a square of side h): a.G.a and G:G from the element geometry,
+# on any mesh.
+const AGA = join(["a[$i]*metric[$i,$j]*a[$j]" for i in 1:D for j in 1:D], " + ")
+const TAU = "(vms*pow($ALPHA*$ALPHA + th22*th22*($AGA) + ci*th23*th23*(metric*metric), -0.5))"
+# h_b of the Nitsche penalty (`metric` is not available in surface integrals): hK on a
+# uniform mesh; on a graded mesh the element size normal to the wall (hx on xmin, xmax;
+# hy on ymin, ymax). NS_GRADEH=hK (diagnostic): keep hK on the graded mesh.
 const GRADEH = GRADE > 0 && get(ENV, "NS_GRADEH", "hxhy") != "hK"
 if GRADEH
     coefficient("hx", CASE == "cavity" ? ((x, y, z, t) -> grade_size(x)) : DX)
     coefficient("hy", (x, y, z, t) -> grade_size(y))
 end
-const TAU = GRADEH ?
-    "(vms*pow($ALPHA*$ALPHA + th22*th22*4*(a[1]*a[1]/(hx*hx) + a[2]*a[2]/(hy*hy)) + ci*th23*th23*16*(1/(hx*hx*hx*hx) + 1/(hy*hy*hy*hy)), -0.5))" :
-    "(vms*pow($ALPHA*$ALPHA + th22*th22*4*dot(a, a)/(hK*hK) + ci*th23*th23*$(16 * D)/(hK*hK*hK*hK), -0.5))"
 hb(b) = GRADEH ? (b in (1, 2) ? "hx" : "hy") : "hK"     # h_b of the Nitsche penalty on boundary b
 # R_i: strong residual of the momentum predictor for the predicted velocity w
 # (the unknown in the predictor, the solved field after it); p is p~ = p^o
@@ -383,7 +384,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("du2",     sumi(i -> "(u[$i] - uo[$i])*(u[$i] - uo[$i])")),
               monitor("enstrophy", "0.5*" * sumij((i, j) -> "grad(u)[$i, $j]*(grad(u)[$i, $j] - grad(u)[$j, $i])")))
 
-println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, grade = $GRADE (sizes $(GRADEH ? "hx, hy" : "hK")), LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
+println("case $CASE: Re = $RE, NEL = $NEL, order = $ORDER, grade = $GRADE (h_b $(GRADEH ? "hx, hy" : "hK")), LX = $LX, dt = $DT, steps = $NSTEPS, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, bc = $BCKIND, convbc = $CONVBC, ppebc = $PPEBC, viscous term of R = $VISCR, fine scale in Poisson/correction = $(envf("NS_FSCORR", 1.0))/$(envf("NS_FSU", 0.0)), linear = $LINEAR, solvers = $SOLVERS")
 t0 = time()
 solve()

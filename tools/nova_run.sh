@@ -63,3 +63,4 @@ if [ -n "$REF" ]; then
     echo "compare exit $?"
 fi
 date
+exit $status          # the job fails when run.sh failed (for --dependency=afterok)
