@@ -10,3 +10,6 @@ Slides/
 # Literature search notes and reports, kept local
 /reports/
 /research_notes/
+
+# Mesh files made with meshes/make_mesh.jl (large; they are made again from the .geo files)
+Example23_NavierStokesProjectionLinearizedVMSGMSH/meshes/*.msh

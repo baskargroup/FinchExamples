@@ -1,9 +1,12 @@
-% Contour plots of the final velocity magnitude, pressure and vorticity of a cylinder run.
+% Contour plots of the final velocity magnitude, pressure and vorticity of a run.
 % Usage (from this folder):  matlab -batch "run_name = 'Cylinder_Re20_CPU_S0P5_HC0P004'; plot_Fields"
+%   airfoil:  matlab -batch "run_name = '...'; near_box = [-0.5 3 -1 0.8]; plot_Fields"
+% near_box = [xmin xmax ymin ymax] of the second figure (default: the cylinder case).
 % Reads ../output/<run_name>/{ux,uy,p}_timeseries.csv (x, y, then one column per snapshot)
-% and elements.csv (three node numbers per triangle); writes Fields.png and FieldsNearCylinder.png there.
+% and elements.csv (three node numbers per triangle); writes Fields.png, FieldsNear.png, MeshFull.png and MeshNear.png there.
 if ~exist('run_name', 'var'), run_name = 'cylinder'; end
 if ~exist('snap', 'var'), snap = 0; end          % snapshot number, 0: the last one
+if ~exist('near_box', 'var'), near_box = [0 0.9 0 0.41]; end
 here = fileparts(mfilename('fullpath'));
 out  = fullfile(here, '..', 'output', run_name);
 ux = readmatrix(fullfile(out, 'ux_timeseries.csv'));
@@ -26,7 +29,8 @@ wn = accumarray(tri(:), repmat(we .* area, 3, 1), [numel(x) 1]) ./ accumarray(tr
 
 F = {sqrt(u.^2 + v.^2), p, wn};
 names = {'velocity magnitude', 'pressure', 'vorticity'};
-wl = 0.6 * max(abs(we(abs(x1 - 0.2) < 0.4)));                     % vorticity range: saturate at the cylinder surface
+wl = 0.6 * max(abs(we));                                          % vorticity range: saturate at the body surface
+full_box = [min(x) max(x) min(y) max(y)];
 for view_k = 1:2
     fig = figure('Visible', 'off', 'Color', 'w', 'Position', [100 100 1500 1000]);
     for m = 1:3
@@ -35,21 +39,24 @@ for view_k = 1:2
         colormap(ax, jet(256)); cb = colorbar; cb.FontSize = 14;
         if m == 3, clim([-wl wl]); end
         axis equal;
-        if view_k == 1, axis([0 2.2 0 0.41]); else, axis([0 0.9 0 0.41]); end
+        if view_k == 1, axis(full_box); else, axis(near_box); end
         set(ax, 'FontSize', 14, 'Layer', 'top', 'Box', 'on');
         title(sprintf('%s, t = %.3g', names{m}, tt(k)), 'FontWeight', 'normal', 'FontSize', 16);
         if m == 3, xlabel('x'); end
         ylabel('y');
     end
-    files = {'Fields.png', 'FieldsNearCylinder.png'};
+    files = {'Fields.png', 'FieldsNear.png'};
     exportgraphics(fig, fullfile(out, files{view_k}), 'Resolution', 200);
     close(fig);
 end
 
-% mesh near the cylinder
-fig = figure('Visible', 'off', 'Color', 'w', 'Position', [100 100 1500 700]);
-triplot(tri, x, y, 'Color', [0 0.447 0.698], 'LineWidth', 0.3); axis equal; axis([0 0.9 0 0.41]);
-set(gca, 'FontSize', 14, 'Box', 'on'); xlabel('x'); ylabel('y');
-title(sprintf('%d nodes, %d triangles', numel(x), size(tri, 1)), 'FontWeight', 'normal', 'FontSize', 16);
-exportgraphics(fig, fullfile(out, 'MeshNearCylinder.png'), 'Resolution', 200); close(fig);
-fprintf('written: Fields.png, FieldsNearCylinder.png, MeshNearCylinder.png in %s\n', out);
+% mesh: the whole domain and the near box
+boxes = {full_box, near_box}; files = {'MeshFull.png', 'MeshNear.png'};
+for view_k = 1:2
+    fig = figure('Visible', 'off', 'Color', 'w', 'Position', [100 100 1500 700]);
+    triplot(tri, x, y, 'Color', [0 0.447 0.698], 'LineWidth', 0.3); axis equal; axis(boxes{view_k});
+    set(gca, 'FontSize', 14, 'Box', 'on'); xlabel('x'); ylabel('y');
+    title(sprintf('%d nodes, %d triangles', numel(x), size(tri, 1)), 'FontWeight', 'normal', 'FontSize', 16);
+    exportgraphics(fig, fullfile(out, files{view_k}), 'Resolution', 200); close(fig);
+end
+fprintf('written: Fields.png, FieldsNear.png, MeshFull.png, MeshNear.png in %s\n', out);

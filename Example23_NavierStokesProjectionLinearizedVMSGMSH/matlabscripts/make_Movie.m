@@ -1,4 +1,5 @@
-% Movie of the velocity magnitude and vorticity of a cylinder run (all snapshots).
+% Movie of the velocity magnitude and vorticity of a run (all snapshots).
+% view_box = [xmin xmax ymin ymax] (default: the whole domain).
 % Usage (from this folder):  matlab -batch "run_name = 'Cylinder_Re100_CPU_S0P5_HC0P004'; make_Movie"
 % Reads ../output/<run_name>/{ux,uy}_timeseries.csv and elements.csv; writes Movie.mp4 there.
 if ~exist('run_name', 'var'), run_name = 'cylinder'; end
@@ -16,6 +17,7 @@ A2 = (x2 - x1).*(y3 - y1) - (x3 - x1).*(y2 - y1);
 bx = [y2 - y3, y3 - y1, y1 - y2] ./ A2;  by = [x3 - x2, x1 - x3, x2 - x1] ./ A2;
 area = abs(A2) / 2;  an = accumarray(tri(:), repmat(area, 3, 1), [n 1]);
 vort = @(u, v) accumarray(tri(:), repmat((sum(bx .* v(tri), 2) - sum(by .* u(tri), 2)) .* area, 3, 1), [n 1]) ./ an;
+if ~exist('view_box', 'var'), view_box = [min(x) max(x) min(y) max(y)]; end
 smax = prctile(reshape(sqrt(U.^2 + V.^2), [], 1), 99.9);
 wl = 0.25 * max(abs(vort(U(:, end), V(:, end))));
 
@@ -25,7 +27,7 @@ for m = 1:2
     ax(m) = subplot(2, 1, m);
     ph(m) = patch('Faces', tri, 'Vertices', [x y], 'FaceVertexCData', zeros(n, 1), 'FaceColor', 'interp', 'EdgeColor', 'none');
     colormap(ax(m), jet(256)); cb = colorbar; cb.FontSize = 14;
-    axis equal; axis([0 2.2 0 0.41]); set(ax(m), 'FontSize', 14, 'Layer', 'top', 'Box', 'on'); ylabel('y');
+    axis equal; axis(view_box); set(ax(m), 'FontSize', 14, 'Layer', 'top', 'Box', 'on'); ylabel('y');
     th(m) = title('', 'FontWeight', 'normal', 'FontSize', 16);
 end
 clim(ax(1), [0 smax]); clim(ax(2), [-wl wl]); xlabel(ax(2), 'x');

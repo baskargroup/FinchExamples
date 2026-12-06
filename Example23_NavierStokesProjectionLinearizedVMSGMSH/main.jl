@@ -1,5 +1,5 @@
 #==============================================================================#
-# Example 23: flow past a cylinder on an unstructured Gmsh mesh.
+# Example 23: flow past a cylinder or an airfoil on an unstructured Gmsh mesh.
 #
 # The method of Example 22 (projection method, linearized convective term with
 # the blend s, BDF, VMS stabilization) on a triangle mesh that Finch imports
@@ -14,6 +14,11 @@
 #   Re = Ub D/nu: 20 (steady, Ub = 0.2) and 100 (vortex shedding, Ub = 1)
 # Output: drag and lift coefficients c = 2 F/(Ub^2 D) against time, the pressure
 # difference between the front and rear points of the cylinder, and the fields.
+#
+# Second case, CDI_CASE=airfoil: NACA 0012, chord 1, at the angle of attack NS_ALPHA (10 deg),
+# Re = U c/nu (1000), uniform inflow U = 1 on the inlet and on the top and bottom of the domain
+# [-5, 10] x [-5, 5], u = 0 on the airfoil, the outlet as above. Mesh: meshes/naca0012.geo
+# (boundaries 1 Inlet, 2 Outlet, 3 FarField, 4 Airfoil).
 #
 # Mesh: meshes/cylinder.geo, meshed by Gmsh inside Finch (linear triangles).
 # Its physical curves are the boundaries, used here by their tags:
@@ -34,7 +39,8 @@
 #     mesh and the pressure drifts. Not a valid result yet.
 #
 # Environment variables:
-#   NS_RE      Reynolds number Ub D/nu (20)
+#   CDI_CASE   cylinder (default) | airfoil;  NS_ALPHA angle of attack in degrees (airfoil, 10)
+#   NS_RE      Reynolds number Ub D/nu (20; airfoil: U c/nu, 1000)
 #   NS_HC      element size on the cylinder (0.004);  NS_HF  far from it (0.03)
 #   NS_T       final time (default 2 * 2.2/Ub);  NS_DT  time step (default 0.5 hc/Ub)
 #   NS_RAMP    time over which the inflow rises from 0 (0: from the first step)
@@ -43,15 +49,20 @@
 #   NS_BC      strong (default): Dirichlet velocity on the nodes of ut and u | nitsche
 #   NS_STRONG  the boundaries with the strong form, the others get Nitsche; overrides NS_BC
 #              (NS_STRONG=Inlet,Walls: Nitsche on the cylinder only)
-#   NS_PBC     nitsche (default) | strong: phat = 0 on the nodes of the outlet
+#   NS_PBC     phat = 0 at the outlet: nitsche (cylinder default) | strong, on the nodes (airfoil
+#              default: Nitsche went wrong there on the coarse outlet cells, size 0.5)
 #   NS_OUTBACK 1 (default): at the outlet the convective surface term acts only where the flow
 #              leaves (a.n > 0); 0: everywhere (Example 22). Whether it is needed is not tested.
-#   NS_SOLVERS default (LU on the Julia target) | split (BiCGSTAB(l), CG; Jacobi)
+#   NS_MESH    a .msh file in meshes/ (or a full path) made with meshes/make_mesh.jl; it must be
+#              made with the same NS_HC, NS_HF, NS_ALPHA as the run (they name and describe it)
+#   NS_SOLVERS split (default): BiCGSTAB(l) + Jacobi for the predictor, CG + Jacobi for the
+#              others, the setting of the Example 22 runs | default: the target's own (LU on Julia)
 #==============================================================================#
 
 include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
-const CASE = "cylinder"
+const CASE = lowercase(get(ENV, "CDI_CASE", "cylinder"))
+CASE in ("cylinder", "airfoil") || error("CDI_CASE must be cylinder or airfoil")
 const D = 2
 const OUT_DIR  = joinpath(@__DIR__, get(ENV, "CDI_OUTDIR", joinpath("output", CASE)))
 const PROJ_DIR = joinpath(OUT_DIR, "finch")
@@ -61,25 +72,44 @@ envf(k, d) = parse(Float64, get(ENV, k, string(d)))
 envi(k, d) = parse(Int, get(ENV, k, string(d)))
 
 # ---- case parameters -----------------------------------------------------------
-const NU, DCYL, HCH, LCH = 0.001, 0.1, 0.41, 2.2
-const RE    = envf("NS_RE", 20.0)
-const UB    = RE * NU / DCYL                 # mean inflow velocity
-const UM    = 1.5 * UB                       # maximum inflow velocity
-const HC    = envf("NS_HC", 0.004)
-const HF    = envf("NS_HF", 0.03)
-const T_END = envf("NS_T", 2 * LCH / UB)
+# LREF, UB: the length and velocity of the Reynolds number and of the force coefficients.
+# Boundaries by Gmsh tag. UD[b]: Dirichlet velocity (two functions of x, y, t) or nothing
+# for zero normal gradient. PD[b]: Dirichlet value of the pressure correction or nothing.
 const RAMP  = envf("NS_RAMP", 0.0)
 # (Finch traces the functions symbolically: ifelse, not a branch on t)
 ramp(t) = RAMP > 0 ? ifelse(t < RAMP, sin(0.5pi * t / RAMP)^2, 1.0) : 1.0
-inflow(x, y, t) = ramp(t) * 4 * UM * y * (HCH - y) / HCH^2
 zerof(x, y, t) = 0.0
-# boundaries by Gmsh tag. UD[b]: Dirichlet velocity (two functions of x, y, t) or nothing
-# for zero normal gradient. PD[b]: Dirichlet value of the pressure correction or nothing.
-const BIDS  = [1, 2, 3, 4]
-const BNAME = Dict(1 => "Inlet", 2 => "Outlet", 3 => "Walls", 4 => "Cylinder")
-const UD = Dict{Int, Any}(1 => (inflow, zerof), 2 => nothing, 3 => (zerof, zerof), 4 => (zerof, zerof))
+const BIDS = [1, 2, 3, 4]
+const BODY = 4
+if CASE == "cylinder"
+    const NU, LREF, HCH, LCH = 0.001, 0.1, 0.41, 2.2
+    const RE    = envf("NS_RE", 20.0)
+    const UB    = RE * NU / LREF                 # mean inflow velocity
+    const UM    = 1.5 * UB                       # maximum inflow velocity
+    const HC    = envf("NS_HC", 0.004)
+    const HF    = envf("NS_HF", 0.03)
+    const T_END = envf("NS_T", 2 * LCH / UB)
+    inflow(x, y, t) = ramp(t) * 4 * UM * y * (HCH - y) / HCH^2
+    const BNAME = Dict(1 => "Inlet", 2 => "Outlet", 3 => "Walls", 4 => "Cylinder")
+    const UD = Dict{Int, Any}(1 => (inflow, zerof), 2 => nothing, 3 => (zerof, zerof), 4 => (zerof, zerof))
+    const GEOSUB = Pair{Regex, String}[]
+else
+    # NACA 0012, chord 1, uniform inflow 1 along x, the airfoil rotated by the angle of attack;
+    # the inflow velocity also on the top and bottom of the domain (far field)
+    const LREF, UB = 1.0, 1.0
+    const RE    = envf("NS_RE", 1000.0)
+    const NU    = UB * LREF / RE
+    const ALPHA_DEG = envf("NS_ALPHA", 10.0)
+    const HC    = envf("NS_HC", 0.01)
+    const HF    = envf("NS_HF", 0.5)
+    const T_END = envf("NS_T", 15.0)
+    inflow(x, y, t) = ramp(t) * UB
+    const BNAME = Dict(1 => "Inlet", 2 => "Outlet", 3 => "FarField", 4 => "Airfoil")
+    const UD = Dict{Int, Any}(1 => (inflow, zerof), 2 => nothing, 3 => (inflow, zerof), 4 => (zerof, zerof))
+    const GEOSUB = [r"^alpha = [^;]*;"m => "alpha = $ALPHA_DEG;"]
+end
+const GEOFILE = CASE == "cylinder" ? "cylinder.geo" : "naca0012.geo"
 const PD = Dict{Int, Any}(1 => nothing, 2 => 0.0, 3 => nothing, 4 => nothing)
-const CYL = 4
 
 const S_CONV = envf("NS_S", 0.5)
 const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1 or 2")
@@ -98,12 +128,19 @@ ctx = init_finch("nscyl2d"; verbose = false,
                  finch_solver_kwargs(:lu; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
                  target = finch_target("nscyl", PROJ_DIR))
 
-# the geometry file with the two element sizes of this run
-geo = read(joinpath(@__DIR__, "meshes", "cylinder.geo"), String)
-geo = replace(geo, r"^hc = [^;]*;"m => "hc = $HC;", r"^hf = [^;]*;"m => "hf = $HF;")
-const GEO = joinpath(OUT_DIR, "cylinder.geo")
-write(GEO, geo)
-mesh(GEO)
+# the mesh: a .msh file made beforehand (NS_MESH, see meshes/make_mesh.jl), or the geometry
+# file with the element sizes of this run, which Gmsh meshes here
+const MESHFILE = get(ENV, "NS_MESH", "")
+if isempty(MESHFILE)
+    geo = read(joinpath(@__DIR__, "meshes", GEOFILE), String)
+    geo = replace(geo, r"^hc = [^;]*;"m => "hc = $HC;", r"^hf = [^;]*;"m => "hf = $HF;", GEOSUB...)
+    const GEO = joinpath(OUT_DIR, GEOFILE)
+    write(GEO, geo)
+    mesh(GEO)
+else
+    const GEO = isabspath(MESHFILE) ? MESHFILE : joinpath(@__DIR__, "meshes", MESHFILE)
+    mesh(GEO)
+end
 function_space(order = 1)
 
 u    = variable("u";   kind = VAR_VECTOR)     # velocity
@@ -137,7 +174,7 @@ end
 
 # NS_PBC=strong: the Dirichlet value of the pressure correction (outlet) imposed on the nodes
 # instead of Nitsche's method
-const PBCKIND = get(ENV, "NS_PBC", "nitsche"); PBCKIND in ("nitsche", "strong") || error("NS_PBC must be nitsche or strong")
+const PBCKIND = get(ENV, "NS_PBC", CASE == "airfoil" ? "strong" : "nitsche"); PBCKIND in ("nitsche", "strong") || error("NS_PBC must be nitsche or strong")
 if PBCKIND == "strong"
     for b in BIDS
         PD[b] === nothing || boundary(phat, b, BC_DIRICHLET, PD[b])
@@ -242,7 +279,7 @@ for b in BIDS
 end
 weak_form(u, f_u)
 
-const SOLVERS = get(ENV, "NS_SOLVERS", "default"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
+const SOLVERS = get(ENV, "NS_SOLVERS", "split"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
 gas = VISCR == "proj" ? Tuple(GA) : ()
 if SOLVERS == "split"
     spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
@@ -253,7 +290,7 @@ else
 end
 # force of the fluid on the cylinder: F_i = -int (sigma n)_i ds, sigma = -p I + nu (grad u + grad u^T),
 # n the outward normal of the fluid domain (into the cylinder)
-force(i) = "-(-p*normal[$i] + th23*" * sumi(j -> "(grad(u)[$i, $j] + grad(u)[$j, $i])*normal[$j]") * ")*ds($CYL)"
+force(i) = "-(-p*normal[$i] + th23*" * sumi(j -> "(grad(u)[$i, $j] + grad(u)[$j, $i])*normal[$j]") * ")*ds($BODY)"
 step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i]")),
               update(a => comps(i -> "gam1*uo[$i] + gam2*uoo[$i]")),
               gas...,
@@ -265,7 +302,8 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
               monitor("fx", force(1)),
               monitor("fy", force(2)))
 
-println("case $CASE: Re = $RE, Ub = $UB, hc = $HC, hf = $HF, nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
+println("case $CASE: Re = $RE, Ub = $UB, nu = $NU," * (CASE == "airfoil" ? " angle of attack = $ALPHA_DEG deg," : "") *
+        " hc = $HC, hf = $HF, nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
         "dt = $DT, steps = $NSTEPS, T = $T_END, ramp = $RAMP, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, strong velocity on $(isempty(STRONG) ? "none" : join((BNAME[b] for b in STRONG), ", ")), Nitsche on $(length(STRONG) == length(DIRICHLET) ? "none" : join((BNAME[b] for b in DIRICHLET if !(b in STRONG)), ", ")), pressure bc = $PBCKIND, outlet backflow term = $(OUTBACK ? "off" : "on"), viscous term of R = $VISCR, fine scale in the corrected velocity = $(envf("NS_FSU", 0.0)), solvers = $SOLVERS")
 t0 = time()
@@ -290,26 +328,25 @@ writedlm(joinpath(OUT_DIR, "elements.csv"), permutedims(ctx.grid.loc2glb), ',') 
 mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
 t_m = mon[:, 2]
 ke, div2, du2, fx, fy = (mon[:, k] for k in 3:7)
-cd_ = 2 .* fx ./ (UB^2 * DCYL); cl = 2 .* fy ./ (UB^2 * DCYL)
+cd_ = 2 .* fx ./ (UB^2 * LREF); cl = 2 .* fy ./ (UB^2 * LREF)
 writedlm(joinpath(OUT_DIR, "forces.csv"), [t_m cd_ cl], ',')
 writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
 # pressure difference between the front (0.15, 0.2) and rear (0.25, 0.2) points of the cylinder
 node_at(xp, yp) = argmin((x .- xp) .^ 2 .+ (y .- yp) .^ 2)
-kf, kr = node_at(0.15, 0.2), node_at(0.25, 0.2)
-dp = P[kf, end] - P[kr, end]
 println("kinetic energy at the end = ", ke[end])
 println("||div u||_2 at the end = ", sqrt(div2[end]))
 println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
 println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
 println("drag coefficient at the end = ", cd_[end], "; lift coefficient at the end = ", cl[end])
-println("pressure difference front - rear at the end = ", dp)
+CASE == "cylinder" && println("pressure difference front - rear at the end = ", P[node_at(0.15, 0.2), end] - P[node_at(0.25, 0.2), end])
 half = findall(t_m .>= 0.5 * T_END)
+println("second half of the run: mean drag coefficient = ", sum(cd_[half]) / length(half), ", mean lift coefficient = ", sum(cl[half]) / length(half))
 println("second half of the run: drag coefficient min, max = ", minimum(cd_[half]), ", ", maximum(cd_[half]),
         "; lift coefficient min, max = ", minimum(cl[half]), ", ", maximum(cl[half]))
 # Strouhal number D f/Ub from the upward zero crossings of the lift coefficient about its mean
 clm = cl[half] .- sum(cl[half]) / length(half); th = t_m[half]
 up = [th[k] - clm[k] * (th[k+1] - th[k]) / (clm[k+1] - clm[k]) for k in 1:length(th)-1 if clm[k] < 0 && clm[k+1] >= 0]
 if length(up) >= 3 && maximum(abs.(clm)) > 1e-3
-    println("Strouhal number = ", DCYL * (length(up) - 1) / (up[end] - up[1]) / UB, " (", length(up) - 1, " periods)")
+    println("Strouhal number = ", LREF * (length(up) - 1) / (up[end] - up[1]) / UB, " (", length(up) - 1, " periods)")
 end
 println(length(times), " snapshots written")
