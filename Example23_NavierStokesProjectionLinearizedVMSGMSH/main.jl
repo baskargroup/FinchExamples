@@ -53,6 +53,8 @@
 #              default: Nitsche went wrong there on the coarse outlet cells, size 0.5)
 #   NS_OUTBACK 1 (default): at the outlet the convective surface term acts only where the flow
 #              leaves (a.n > 0); 0: everywhere (Example 22). Whether it is needed is not tested.
+#   NS_TOL     relative tolerance of the linear solvers (1e-10). On the fine airfoil meshes (cells
+#              0.005 to 0.5) a solve at 1e-10 now and then stalls and the run stops: use 1e-8 there
 #   NS_MESH    a .msh file in meshes/ (or a full path) made with meshes/make_mesh.jl; it must be
 #              made with the same NS_HC, NS_HF, NS_ALPHA as the run (they name and describe it)
 #   NS_SOLVERS split (default): BiCGSTAB(l) + Jacobi for the predictor, CG + Jacobi for the
@@ -116,6 +118,7 @@ const BDF    = envi("NS_BDF", 2);    BDF in (1, 2)    || error("NS_BDF must be 1
 const EXTRAP = envi("NS_EXTRAP", 2); EXTRAP in (1, 2) || error("NS_EXTRAP must be 1 or 2")
 const VMS    = envf("NS_VMS", 1.0)
 const CI     = envf("NS_CI", 36.0)
+const TOL    = envf("NS_TOL", 1e-10)  # relative tolerance of the linear solvers
 const CB     = envf("NS_CB", 16.0)   # Nitsche constant; 4 (Example 22) oscillates at the cylinder at Re = 100
 const VISCR  = get(ENV, "NS_VISCR", "proj"); VISCR in ("proj", "none") || error("NS_VISCR must be proj or none")
 const OUTBACK = envi("NS_OUTBACK", 1) == 1   # outlet: convective surface term only where the flow leaves
@@ -125,7 +128,7 @@ const DT     = T_END / NSTEPS
 
 # ---- Finch set-up ----------------------------------------------------------------
 ctx = init_finch("nscyl2d"; verbose = false,
-                 finch_solver_kwargs(:lu; tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))...,
+                 finch_solver_kwargs(:lu; tol = TOL, max_iter = envi("NS_MAXIT", 5000))...,
                  target = finch_target("nscyl", PROJ_DIR))
 
 # the mesh: a .msh file made beforehand (NS_MESH, see meshes/make_mesh.jl), or the geometry
@@ -282,7 +285,7 @@ weak_form(u, f_u)
 const SOLVERS = get(ENV, "NS_SOLVERS", "split"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
 gas = VISCR == "proj" ? Tuple(GA) : ()
 if SOLVERS == "split"
-    spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = 1e-10, max_iter = envi("NS_MAXIT", 5000))
+    spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = TOL, max_iter = envi("NS_MAXIT", 5000))
     solves = (with(ut; linear = spl(:bicgstabl)), with(phat; linear = spl(:cg)), with(u; linear = spl(:cg)))
     gas = Tuple(with(g; linear = spl(:cg)) for g in gas)
 else
@@ -305,7 +308,7 @@ step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i
 println("case $CASE: Re = $RE, Ub = $UB, nu = $NU," * (CASE == "airfoil" ? " angle of attack = $ALPHA_DEG deg," : "") *
         " hc = $HC, hf = $HF, nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
         "dt = $DT, steps = $NSTEPS, T = $T_END, ramp = $RAMP, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
-        "vms = $VMS, C_I = $CI, C_b = $CB, strong velocity on $(isempty(STRONG) ? "none" : join((BNAME[b] for b in STRONG), ", ")), Nitsche on $(length(STRONG) == length(DIRICHLET) ? "none" : join((BNAME[b] for b in DIRICHLET if !(b in STRONG)), ", ")), pressure bc = $PBCKIND, outlet backflow term = $(OUTBACK ? "off" : "on"), viscous term of R = $VISCR, fine scale in the corrected velocity = $(envf("NS_FSU", 0.0)), solvers = $SOLVERS")
+        "vms = $VMS, C_I = $CI, C_b = $CB, strong velocity on $(isempty(STRONG) ? "none" : join((BNAME[b] for b in STRONG), ", ")), Nitsche on $(length(STRONG) == length(DIRICHLET) ? "none" : join((BNAME[b] for b in DIRICHLET if !(b in STRONG)), ", ")), pressure bc = $PBCKIND, outlet backflow term = $(OUTBACK ? "off" : "on"), viscous term of R = $VISCR, fine scale in the corrected velocity = $(envf("NS_FSU", 0.0)), solvers = $SOLVERS, tol = $TOL")
 t0 = time()
 solve()
 finch_run!(ctx, u, p)
