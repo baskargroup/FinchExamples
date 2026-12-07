@@ -6,14 +6,16 @@
 # from Gmsh. The Dirichlet velocity is imposed on the nodes (strong) by default;
 # Nitsche's method is an option, for all or for some of the boundaries.
 #
-# Case: the 2D benchmark of Schaefer and Turek (1996). Channel [0, 2.2] x [0, 0.41],
-# cylinder of diameter D = 0.1 centred at (0.2, 0.2), nu = 0.001, density 1.
-#   inlet     u = 4 Um y (H - y)/H^2, v = 0; mean velocity Ub = 2 Um/3
+# Case: cylinder between parallel walls, the channel of Kanaris, Grigoriadis and Kassinos,
+# Phys. Fluids 23, 064106 (2011). Cylinder of diameter D = 1 at the origin, on the centreline
+# of the channel [-12.5, 35.5] x [-2.5, 2.5] (blockage D/H = 0.2), density 1.
+#   inlet     u = Uc (1 - (2 y/H)^2), v = 0; centreline velocity Uc = 1
 #   walls, cylinder   u = 0
 #   outlet    zero normal gradient of the velocity, pressure correction 0
-#   Re = Ub D/nu: 20 (steady, Ub = 0.2) and 100 (vortex shedding, Ub = 1)
-# Output: drag and lift coefficients c = 2 F/(Ub^2 D) against time, the pressure
-# difference between the front and rear points of the cylinder, and the fields.
+#   Re = Uc D/nu (100); vortex shedding above Re = 69.5
+# Output: drag and lift coefficients c = 2 F/(Uc^2 D) against time, the Strouhal number f D/Uc,
+# the base pressure coefficient 2 (p_b - p_inf)/Uc^2 (p_b at the rear point (0.5, 0), p_inf at
+# the centre of the inlet, both means over the second half of the run), and the fields.
 #
 # Second case, CDI_CASE=airfoil: NACA 0012, chord 1, at the angle of attack NS_ALPHA (10 deg),
 # Re = U c/nu (1000), uniform inflow U = 1 on the inlet and on the top and bottom of the domain
@@ -31,7 +33,8 @@
 #   - viscous term of the residual from the L2-projected gradients (NS_VISCR=proj)
 #   - h_b of the Nitsche penalty is hK (`metric` is not available in surface integrals)
 #
-# Status (2026-12-06, mesh hc = 0.004, hf = 0.03, 5721 nodes), Re = 100, dt = 0.002:
+# Status (2026-12-06), on the earlier channel of this case (the benchmark of Schaefer and Turek,
+# 5721 nodes, Re = 100 on the mean velocity):
 #   - strong velocity on inlet, walls and cylinder, Nitsche for phat = 0 at the outlet (the
 #     default): drag maximum 3.128, lift maximum 0.948, Strouhal number 0.301
 #   - Nitsche on all three (NS_BC=nitsche): C_b = 4 oscillates at the cylinder and grows;
@@ -40,9 +43,9 @@
 #
 # Environment variables:
 #   CDI_CASE   cylinder (default) | airfoil;  NS_ALPHA angle of attack in degrees (airfoil, 10)
-#   NS_RE      Reynolds number Ub D/nu (20; airfoil: U c/nu, 1000)
-#   NS_HC      element size on the cylinder (0.004);  NS_HF  far from it (0.03)
-#   NS_T       final time (default 2 * 2.2/Ub);  NS_DT  time step (default 0.5 hc/Ub)
+#   NS_RE      Reynolds number Uc D/nu (100; airfoil: U c/nu, 1000)
+#   NS_HC      element size on the cylinder (0.015);  NS_HF  far from it (0.25)
+#   NS_T       final time (100; airfoil 15);  NS_DT  time step (default 0.5 hc/U)
 #   NS_RAMP    time over which the inflow rises from 0 (0: from the first step)
 #   NS_S       blend of the convective term (0.5);  NS_BDF 1 or 2 (2)
 #   NS_CI, NS_CB, NS_VMS, NS_FSU, NS_VISCR (proj | none), NS_FRAMES
@@ -53,8 +56,7 @@
 #              default: Nitsche went wrong there on the coarse outlet cells, size 0.5)
 #   NS_OUTBACK 1 (default): at the outlet the convective surface term acts only where the flow
 #              leaves (a.n > 0); 0: everywhere (Example 22). Whether it is needed is not tested.
-#   NS_TOL     relative tolerance of the linear solvers (1e-10). On the fine airfoil meshes (cells
-#              0.005 to 0.5) a solve at 1e-10 now and then stalls and the run stops: use 1e-8 there
+#   NS_TOL     relative tolerance of the linear solvers (1e-10)
 #   NS_MESH    a .msh file in meshes/ (or a full path) made with meshes/make_mesh.jl; it must be
 #              made with the same NS_HC, NS_HF, NS_ALPHA as the run (they name and describe it)
 #   NS_SOLVERS split (default): BiCGSTAB(l) + Jacobi for the predictor, CG + Jacobi for the
@@ -84,14 +86,16 @@ zerof(x, y, t) = 0.0
 const BIDS = [1, 2, 3, 4]
 const BODY = 4
 if CASE == "cylinder"
-    const NU, LREF, HCH, LCH = 0.001, 0.1, 0.41, 2.2
-    const RE    = envf("NS_RE", 20.0)
-    const UB    = RE * NU / LREF                 # mean inflow velocity
-    const UM    = 1.5 * UB                       # maximum inflow velocity
-    const HC    = envf("NS_HC", 0.004)
-    const HF    = envf("NS_HF", 0.03)
-    const T_END = envf("NS_T", 2 * LCH / UB)
-    inflow(x, y, t) = ramp(t) * 4 * UM * y * (HCH - y) / HCH^2
+    # diameter 1, centreline inflow velocity 1 (the velocity of Re and of the coefficients),
+    # channel height 5, the cylinder at the origin
+    const LREF, UB, HCH = 1.0, 1.0, 5.0
+    const RE    = envf("NS_RE", 100.0)
+    const NU    = UB * LREF / RE
+    const HC    = envf("NS_HC", 0.015)
+    const HF    = envf("NS_HF", 0.25)
+    const T_END = envf("NS_T", 100.0)
+    const XIN, XREAR = -12.5, 0.5                # inlet, rear point of the cylinder (both at y = 0)
+    inflow(x, y, t) = ramp(t) * UB * (1 - (2 * y / HCH)^2)
     const BNAME = Dict(1 => "Inlet", 2 => "Outlet", 3 => "Walls", 4 => "Cylinder")
     const UD = Dict{Int, Any}(1 => (inflow, zerof), 2 => nothing, 3 => (zerof, zerof), 4 => (zerof, zerof))
     const GEOSUB = Pair{Regex, String}[]
@@ -326,7 +330,7 @@ write_timeseries(OUT_DIR, "p", [x y], P)
 write_snapshot_times(OUT_DIR, times)
 writedlm(joinpath(OUT_DIR, "elements.csv"), permutedims(ctx.grid.loc2glb), ',')   # triangles: three node numbers per row
 
-# forces.csv: t, drag coefficient, lift coefficient (c = 2 F/(Ub^2 D))
+# forces.csv: t, drag coefficient, lift coefficient (c = 2 F/(U^2 L))
 # history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2/dt
 mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
 t_m = mon[:, 2]
@@ -334,19 +338,25 @@ ke, div2, du2, fx, fy = (mon[:, k] for k in 3:7)
 cd_ = 2 .* fx ./ (UB^2 * LREF); cl = 2 .* fy ./ (UB^2 * LREF)
 writedlm(joinpath(OUT_DIR, "forces.csv"), [t_m cd_ cl], ',')
 writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
-# pressure difference between the front (0.15, 0.2) and rear (0.25, 0.2) points of the cylinder
 node_at(xp, yp) = argmin((x .- xp) .^ 2 .+ (y .- yp) .^ 2)
 println("kinetic energy at the end = ", ke[end])
 println("||div u||_2 at the end = ", sqrt(div2[end]))
 println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
 println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
 println("drag coefficient at the end = ", cd_[end], "; lift coefficient at the end = ", cl[end])
-CASE == "cylinder" && println("pressure difference front - rear at the end = ", P[node_at(0.15, 0.2), end] - P[node_at(0.25, 0.2), end])
 half = findall(t_m .>= 0.5 * T_END)
 println("second half of the run: mean drag coefficient = ", sum(cd_[half]) / length(half), ", mean lift coefficient = ", sum(cl[half]) / length(half))
 println("second half of the run: drag coefficient min, max = ", minimum(cd_[half]), ", ", maximum(cd_[half]),
         "; lift coefficient min, max = ", minimum(cl[half]), ", ", maximum(cl[half]))
-# Strouhal number D f/Ub from the upward zero crossings of the lift coefficient about its mean
+println("second half of the run: rms of the lift coefficient about its mean = ", sqrt(sum(abs2, cl[half] .- sum(cl[half]) / length(half)) / length(half)))
+if CASE == "cylinder"
+    # base pressure coefficient: rear point of the cylinder against the centre of the inlet,
+    # mean over the snapshots of the second half of the run
+    sh = findall(times .>= 0.5 * T_END)
+    pmean(k) = sum(P[k, sh]) / length(sh)
+    println("second half of the run: base pressure coefficient = ", 2 * (pmean(node_at(XREAR, 0.0)) - pmean(node_at(XIN, 0.0))) / UB^2)
+end
+# Strouhal number L f/U from the upward zero crossings of the lift coefficient about its mean
 clm = cl[half] .- sum(cl[half]) / length(half); th = t_m[half]
 up = [th[k] - clm[k] * (th[k+1] - th[k]) / (clm[k+1] - clm[k]) for k in 1:length(th)-1 if clm[k] < 0 && clm[k+1] >= 0]
 if length(up) >= 3 && maximum(abs.(clm)) > 1e-3

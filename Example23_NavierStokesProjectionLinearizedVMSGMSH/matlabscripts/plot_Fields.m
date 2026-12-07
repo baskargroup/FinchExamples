@@ -6,7 +6,7 @@
 % and elements.csv (three node numbers per triangle); writes Fields.png, FieldsNear.png, MeshFull.png and MeshNear.png there.
 if ~exist('run_name', 'var'), run_name = 'cylinder'; end
 if ~exist('snap', 'var'), snap = 0; end          % snapshot number, 0: the last one
-if ~exist('near_box', 'var'), near_box = [0 0.9 0 0.41]; end
+if ~exist('near_box', 'var'), near_box = [-2 8 -2.5 2.5]; end
 here = fileparts(mfilename('fullpath'));
 out  = fullfile(here, '..', 'output', run_name);
 ux = readmatrix(fullfile(out, 'ux_timeseries.csv'));
