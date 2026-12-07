@@ -393,13 +393,22 @@ println("run time = ", round(time() - t0, digits = 1), " s")
 
 # ---- output ---------------------------------------------------------------------
 x = ctx.grid.nodes[1, :]; y = ctx.grid.nodes[2, :]; N = length(x)
-times, fields = read_snapshots(PROJ_DIR)
+# One field of one snapshot is read at a time (reading every field of every snapshot at once
+# needs more memory than a node has for a 3D run with many snapshots). Only u and p are used.
+results = joinpath(PROJ_DIR, "results")
+_, snaps = Finch.read_results_manifest(results)
+times = [Float64(s["t"]) for s in snaps]
 # the MLIR driver writes the snapshot time with six digits: compare at that level
 abs(times[end] - T_END) <= 1e-5 * T_END || error("the last snapshot is at t = $(times[end]), not the final time T = $T_END")
-UC = [fields["u"][(i-1)*N+1:i*N, :] for i in 1:D]    # vector fields are component-blocked
-UX, UY = UC[1], UC[2]
-P  = fields["p"]
+snapfield(k, name) = collect(reinterpret(Float64, read(joinpath(results, snaps[k]["files"][name]))))
+comp(v, i) = v[(i-1)*N+1:i*N]                        # vector fields are component-blocked
+UE = [comp(snapfield(length(snaps), "u"), i) for i in 1:D]   # velocity at the end
 if D == 2                                            # 3D: only the histories are written
+    UX = Matrix{Float64}(undef, N, length(snaps)); UY = similar(UX); P = similar(UX)
+    for k in eachindex(snaps)
+        v = snapfield(k, "u")
+        UX[:, k] = comp(v, 1); UY[:, k] = comp(v, 2); P[:, k] = snapfield(k, "p")
+    end
     write_timeseries(OUT_DIR, "ux", [x y], UX)
     write_timeseries(OUT_DIR, "uy", [x y], UY)
     write_timeseries(OUT_DIR, "p", [x y], P)
@@ -412,8 +421,8 @@ if D == 3
     open(joinpath(OUT_DIR, "fields3d.bin"), "w") do io
         write(io, Int32(N), Int32(length(times)))
         write(io, Float32.(x), Float32.(y), Float32.(zc))
-        for k in eachindex(times), U in UC
-            write(io, Float32.(U[:, k]))
+        for k in eachindex(snaps)
+            write(io, Float32.(snapfield(k, "u")))
         end
     end
 end
@@ -427,7 +436,7 @@ writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT 
 println("kinetic energy at the end = ", ke[end])
 println("||div u||_2 at the end = ", sqrt(div2[end]))
 println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
-println("max |u| at the end = ", maximum(sqrt.(sum(U[:, end] .^ 2 for U in UC))))
+println("max |u| at the end = ", maximum(sqrt.(sum(U .^ 2 for U in UE))))
 
 if CASE == "cavity"
     # centreline profiles (nodes on x = 0.5 and y = 0.5; NEL even)
