@@ -1,0 +1,60 @@
+# --- Julia ---------------------------------------------------------------
+# Coverage files written by `julia --code-coverage`
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+
+# Per-environment manifests (test/Project.toml is tracked; its lockfile is not)
+test/Manifest.toml
+docs/Manifest.toml
+
+# Build artifacts from BinaryBuilder/JLL packages
+deps/deps.jl
+deps/build.log
+deps/usr/
+deps/src/
+
+# Documenter.jl outputs
+docs/build/
+docs/site/
+
+# Example outputs written when running scripts at the repo root
+*.vtu
+*.pvtu
+*.pvd
+*.vtk
+*.csv
+*.h5
+*.hdf5
+*.raw
+
+# # Per-example codegen + simulation output tree
+/output/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*~
+
+# JuliaInterpreter / Revise
+.julia-editor/
+
+# tarball builds
+*.tar.gz
+
+tmp/
+.tmp/
+
+# Agent / session scratch
+.claude/
+stdout.log
+stderr.log
+mlir-forall-bug.mlir
+mlir-forall-bug.sh
+iree-bug-analysis.md
+progress-*.html
+
+.iree
+.iree-runtime

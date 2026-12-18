@@ -1,0 +1,31 @@
+name = "Finch"
+uuid = "25dbc9c3-d6a9-4084-a72b-41a6bed6a421"
+version = "0.2.0-DEV"
+authors = ["Eric Heisler", "et al."]
+
+[deps]
+FastGaussQuadrature = "442a2c76-b920-505d-bb47-c5924d526838"
+Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
+OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
+SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
+Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
+WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
+
+[compat]
+FastGaussQuadrature = "1.1.0"
+Gmsh = "0.3"
+JSON = "1.6.0"
+LinearAlgebra = "1.12.0"
+LinearSolve = "3.75.0"
+OrderedCollections = "1.8.1"
+Printf = "1.11.0"
+SparseArrays = "1.12.0"
+SymbolicUtils = "4.29.0"
+Symbolics = "7.22.0"
+WriteVTK = "1.21.2"
+julia = "1.10"
