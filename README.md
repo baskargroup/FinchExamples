@@ -23,6 +23,8 @@ NVIDIA GPU through Finch's MLIR/IREE target (see Run). The folders
 | `Example8_ConservativeDiffusiveInterfaceImplicit2D` | CDI, semi-implicit, 2D; sharpening-term study | `circle`, `zalesak`, `sheardrop` |
 | `Example21_NavierStokesConservativeDiffusiveInterfaceExplicit2D` | Navier-Stokes + CDI, explicit incremental projection | `A` drop advection, `B` static drop, `C` rising bubble (Hysing TC1), `D` dam break (Martin and Moyce), `E` falling drop |
 | `Example22_NavierStokesProjectionLinearizedVMS2D` | Navier-Stokes, projection method with a linearized convective term (BDF2, extrapolated convecting velocity), VMS stabilization, weak (Nitsche) Dirichlet walls | `cavity` lid-driven cavity, Re = 100 (Ghia et al.), `channel` plane Poiseuille flow with a pressure outlet, `tgv` periodic Taylor-Green vortex, `tgv3d` 3D Taylor-Green vortex (hexahedra) |
+| `Example23_NavierStokesProjectionLinearizedVMSGMSH` | the scheme of Example 22 on an unstructured triangle mesh from Gmsh; Dirichlet velocity on the nodes (strong) by default, Nitsche's method as an option for all or some boundaries; drag, lift, Strouhal number and base pressure coefficient in the output | `cylinder` cylinder between parallel walls, blockage 0.2, the channel of Kanaris et al. (2011), `airfoil` NACA 0012 at an angle of attack, Re = 1000 |
+| `Example24_NavierStokesProjectionLinearizedVMSSBM` | flow past a cylinder with the shifted boundary method on its surface (the hole in the mesh is a circle of diameter 1.1, the true cylinder has diameter 1): the scheme of the note P1_ProjectionWithSBM, with the projected fine scale in the convecting velocity, the fine scale of the pressure correction, and two passes per time step; strong values on the inlet and the walls | channel [0, 20] x [0, 5], cylinder at (3, 2.5), Re = 100 by default; `NS_SBM=0` is Nitsche's method on the surrogate circle |
 | `Reference/Example10_ConservativeDiffusiveInterfaceImplicitLagged1D` | as Example 7 with the sharpening term fully lagged | |
 | `Reference/Example11_ConservativeDiffusiveInterfaceImplicitLagged2D` | as Example 8 (circle) with the sharpening term fully lagged | |
 | `Reference/Example12_ConservativeDiffusiveInterfaceVMS1D` | as Example 7 with VMS stabilization (residual-based, tau from the derivation) | |
@@ -32,10 +34,11 @@ NVIDIA GPU through Finch's MLIR/IREE target (see Run). The folders
 | `Reference/Example16_ConservativeDiffusiveInterfaceVMSZalesak2D` | as Example 6 (zalesak) with the three VMS stabilization terms (flow and sharpening velocity) | |
 | `Reference/Example31_ConservativeDiffusiveInterfaceScalarTransportExplicit1D` | CDI with dissolved-gas transport, explicit: a gas column grows in a supersaturated liquid (Qiu and Mani) | |
 | `Reference/Example32_ConservativeDiffusiveInterfaceScalarTransportExplicit2D` | CDI with dissolved-gas transport, explicit, 2D | `bubbles` (seeded bubbles in a supersaturated liquid, u = 0), `electrode` (bubbles on a gas-producing electrode, expansion flow) |
+| `Reference/Example24_ConvectionDiffusionDynamicSubscales1D` | 1D unsteady convection-diffusion with VMS stabilization at small time steps: quasi-static, time-dependent (dynamic) and orthogonal fine scales (Finch V2) | `CD_CASE` = `layer` (boundary layer at the outflow end), `pulse` (square pulse, periodic); `CD_METHOD` = `galerkin`, `qs`, `dss`, `oss` |
 
 The numbers leave room in each family: 1-8 are the scalar and CDI transport
-examples, 21- Navier-Stokes + CDI, 31- CDI with dissolved gas (now in
-`Reference/`). Examples that
+examples, 21- Navier-Stokes (21 with CDI, 22-24 the projection method with a
+linearized convective term), 31- CDI with dissolved gas (now in `Reference/`). Examples that
 solve the same equation with the same scheme on different test problems are
 one script with a case switch, as Example 21 always was. Before 2026-11-08 the
 cases were separate examples:
@@ -54,7 +57,8 @@ cases were separate examples:
 The folders in `Reference/` are kept for reference; they are not being worked on
 at present. 10-16 there are earlier variants (a numbering of their own that
 overlaps the main examples); 31 and 32, CDI with dissolved gas, were moved there
-on 2026-12-23. Below, "Reference N" means `Reference/ExampleN_...`.
+on 2026-12-23; 24 there is a 1D study of time-dependent fine scales, not
+Example 24. Below, "Reference N" means `Reference/ExampleN_...`.
 
 Each folder contains `main.jl` (the Finch script), `run.sh`, `matlabscripts/`
 (figure scripts) and `output/` (results; not committed; one subfolder per case
