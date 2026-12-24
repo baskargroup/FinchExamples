@@ -7,14 +7,15 @@ setenv('CDI_FS', '22');
 S = plot_style();
 here = fileparts(mfilename('fullpath'));
 nova = fullfile(here, '..', 'output', 'nova');
-runs = {'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P049', 'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P0049', 'TGV3D_Re1600/TGV3D_Re1600_GPU_S0P5_N64_DT0P001'};
-names = {'$\mathit{Co} = 0.5$', '$\mathit{Co} = 0.05$', '$\mathit{Co} = 0.01$'};       % Courant number U dt/h; dt = 0.049, 0.0049, 0.001
+tgv = fullfile(nova, 'Main', 'TGV3D_Re1600');
+runs = {'TGV3D_Re1600_GPU_S0P5_N64_DT0P1', 'TGV3D_Re1600_GPU_S0P5_N64_DT0P01', 'TGV3D_Re1600_GPU_S0P5_N64_DT0P001'};
+names = {'$\mathit{Co} = 1$', '$\mathit{Co} = 0.1$', '$\mathit{Co} = 0.01$'};       % Courant number U dt/h, h = 2 pi L/64; dt = 0.1, 0.01, 0.001 L/U
 C = [230 159 0; 0 158 115; 0 114 178]/255;            % Okabe-Ito: orange, bluish green, blue
 fig = S.figure(1800, 600);
 tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
 ax1 = nexttile(tl); hold(ax1, 'on'); ax2 = nexttile(tl); hold(ax2, 'on');
 for k = 1:numel(runs)
-    f = fullfile(nova, runs{k}, 'tgv3d.csv');
+    f = fullfile(tgv, runs{k}, 'tgv3d.csv');
     if ~isfile(f), continue; end
     d = readmatrix(f);
     plot(ax1, d(:,1), d(:,2), '-', 'Color', C(k,:), 'LineWidth', 2.5, 'DisplayName', names{k});
@@ -36,4 +37,4 @@ for a = [ax1 ax2]
     a.Title.String = {a.Title.String, ''}; a.Title.FontWeight = 'normal';
 end
 set(lg, 'Interpreter', 'latex', 'FontSize', 22);
-exportgraphics(fig, fullfile(nova, 'Figure12_TaylorGreen3D_Re1600_TimeStep.png'), 'Resolution', 200, 'BackgroundColor', 'w');
+exportgraphics(fig, fullfile(tgv, 'TGV3D_Re1600_N64_CourantNumber.png'), 'Resolution', 200, 'BackgroundColor', 'w');

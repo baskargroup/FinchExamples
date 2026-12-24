@@ -13,7 +13,7 @@ fig = S.figure(1800, 600);
 tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
 ax1 = nexttile(tl); hold(ax1, 'on'); ax2 = nexttile(tl); hold(ax2, 'on');
 for k = 1:numel(n)
-    f = fullfile(nova, 'TGV3D_Re1600', sprintf('TGV3D_Re1600_GPU_S0P5_N%d_DT0P001', n(k)), 'tgv3d.csv');
+    f = fullfile(nova, 'Main', 'TGV3D_Re1600', sprintf('TGV3D_Re1600_GPU_S0P5_N%d_DT0P001', n(k)), 'tgv3d.csv');
     if ~isfile(f), continue; end
     d = readmatrix(f);
     plot(ax1, d(:,1), d(:,2), '-', 'Color', C(k,:), 'LineWidth', 2.5, 'DisplayName', names{k});
@@ -35,4 +35,4 @@ for a = [ax1 ax2]
     a.Title.String = {a.Title.String, ''}; a.Title.FontWeight = 'normal';
 end
 set(lg, 'Interpreter', 'latex', 'FontSize', 22);
-exportgraphics(fig, fullfile(nova, 'Figure16_TaylorGreen3D_Re1600_Mesh.png'), 'Resolution', 200, 'BackgroundColor', 'w');
+exportgraphics(fig, fullfile(nova, 'Main', 'TGV3D_Re1600', 'TGV3D_Re1600_MeshRefinement.png'), 'Resolution', 200, 'BackgroundColor', 'w');

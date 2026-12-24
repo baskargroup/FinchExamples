@@ -22,7 +22,8 @@ ap.add_argument('dir')
 ap.add_argument('--q', type=float, nargs='+', default=[0.3, 0.5, 0.8])
 ap.add_argument('--frames', type=int, nargs='*', default=[])
 ap.add_argument('--bg', choices=['black', 'white'], default='black')
-ap.add_argument('--cmap', choices=['viridis', 'jet'], default='viridis')
+ap.add_argument('--cmap', choices=['viridis', 'jet', 'rainbow'], default='viridis')
+ap.add_argument('--opacity', type=float, default=1.0, help='opacity of the iso-surfaces; below 1 the inner levels show through the outer ones')
 ap.add_argument('--autoscale', action='store_true', help='colour range 0 to the largest speed of each frame')
 ap.add_argument('--size', type=int, default=1400)
 ap.add_argument('--umax', type=float, default=1.0)
@@ -86,9 +87,10 @@ for fr in frames:
     rep = Show(iso, view)
     ColorBy(rep, ('POINTS', 'speed'))
     lut = GetColorTransferFunction('speed')
-    lut.ApplyPreset('Jet' if args.cmap == 'jet' else 'Viridis (matplotlib)', True)
+    lut.ApplyPreset({'jet': 'Jet', 'rainbow': 'Rainbow Uniform', 'viridis': 'Viridis (matplotlib)'}[args.cmap], True)
     lut.RescaleTransferFunction(0.0, float(speed.max()) if args.autoscale else args.umax)
     rep.Specular = 0.3
+    rep.Opacity = args.opacity
     rep.SetScalarBarVisibility(view, False)
     box = Show(Outline(Input=src), view)
     grey = [0.35, 0.35, 0.35] if args.bg == 'white' else [0.6, 0.6, 0.6]
