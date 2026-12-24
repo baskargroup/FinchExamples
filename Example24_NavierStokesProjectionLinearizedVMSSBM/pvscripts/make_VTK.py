@@ -22,7 +22,7 @@ if os.path.exists(os.path.join(out, "ux_timeseries.csv")):     # a finished run
     times = [float(r[0]) for r in table("snapshot_times.csv")]
 else:
     # a run in progress: the snapshots written so far, from the binary files of Finch
-    # (finch/data: grid, finch/results: u_step<k>.bin, p_step<k>.bin, monitors.csv for the times)
+    # (finch/data: grid, finch/results: u_step<k>.bin, p_step<k>.bin; times from monitors.csv and runlog.txt)
     import struct, glob, re
     def raw(path, fmt):
         b = open(path, "rb").read()
@@ -32,8 +32,16 @@ else:
     nn = len(xy) // 2
     tri = [l2g[3 * k: 3 * k + 3] for k in range(len(l2g) // 3)]
     res = os.path.join(out, "finch", "results")
-    tstep = {int(r[0]): float(r[1]) for r in table(os.path.join("finch", "results", "monitors.csv"))[1:]}
+    tstep = {}
+    for r in table(os.path.join("finch", "results", "monitors.csv"))[1:]:
+        try: tstep[int(r[0])] = float(r[1])
+        except (ValueError, IndexError): pass          # the last line can be half written
     tstep[0] = 0.0
+    # monitors.csv is written in blocks, so its last steps can be missing while the run is
+    # going: the times of the snapshots are also in the lines of runlog.txt
+    for line in open(os.path.join(out, "runlog.txt"), errors="ignore"):
+        m = re.search(r"step (\d+)/\d+\s+t = (\S+)", line)
+        if m: tstep.setdefault(int(m.group(1)), float(m.group(2)))
     steps = sorted(int(re.search(r"u_step(\d+)\.bin", f).group(1)) for f in glob.glob(os.path.join(res, "u_step*.bin")))
     steps = [k for k in steps if k in tstep and os.path.getsize(os.path.join(res, f"p_step{k}.bin")) == 8 * nn
              and os.path.getsize(os.path.join(res, f"u_step{k}.bin")) == 16 * nn]

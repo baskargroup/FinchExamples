@@ -41,12 +41,12 @@
 #   tau^u = (alpha^2 + th22^2 a.G.a + C_I th23^2 G:G)^(-1/2)
 #   tau^p = (C_I (th11 th24/alpha)^2 G:G)^(-1/2),   alpha = th21 beta_o/dt
 #
-# Two passes per time step (NS_PASSES, default 2). Steps 2 to 8 are done twice from the
-# same old time levels (u^o, u^oo, p^o, pbar^o). The second pass differs in two places:
-#   - the convecting velocity is the full velocity of the first pass, a = u + w, in place
+# Two passes per time step (NS_PASSES, default 2; more are possible). Steps 2 to 8 are repeated
+# from the same old time levels (u^o, u^oo, p^o, pbar^o). A later pass differs in two places:
+#   - the convecting velocity is the full velocity of the pass before, a = u + w, in place
 #     of the extrapolation from the old time levels;
 #   - the second-derivative term of the shifted Neumann condition, which is explicit, is
-#     taken from the projected gradient gph of the first pass (in the first pass: from
+#     taken from the projected gradient gph of the pass before (in the first pass: from
 #     the previous time step).
 #
 # Shifted boundary terms on the cylinder (surrogate normal n, distance vector d from the
@@ -70,20 +70,26 @@
 # surrogate circle, d the true diameter), the Strouhal number f d/uc, the base pressure
 # coefficient 2 (p_b - p_inf)/uc^2 (p_b at the rear point of the surrogate circle, p_inf at
 # the centre of the inlet, both means over the second half of the run), and the fields.
+# The divergence is recorded in two ways (history.csv, every step): strong, ||div u||_2 with
+# div u of the corrected velocity taken inside the elements, and weak, ||dw||_2 with
+# (dw, q) = (div U, q), U the full velocity ut + ut' + uhat, for the test functions q of the
+# pressure equation. dw is also written at the snapshots (divw_timeseries.csv).
 #
 # Environment variables:
 #   NS_RE      Reynolds number uc d/nu (100)
 #   NS_DTRUE   diameter of the true cylinder (1);  NS_DSUR  of the surrogate circle (1.1)
 #   NS_SBM     1 (default): shifted boundary terms on the cylinder | 0: no shift
-#   NS_PASSES  passes per time step, 1 or 2 (2)
+#   NS_PASSES  passes per time step, 1 or more (2)
 #   NS_HC      element size on the cylinder (0.015);  NS_HF  far from it (0.25)
+#   NS_HW      element size in the wake band (4 hc);  NS_DB  thickness of the layer of size hc
+#              around the cylinder (half the surrogate radius)
 #   NS_T       final time (100);  NS_DT  time step (default 0.5 hc/U)
 #   NS_RAMP    time over which the inflow rises from 0 (0: from the first step)
 #   NS_S       blend of the convective term (0.5);  NS_BDF 1 or 2 (2)
 #   NS_CI, NS_CB, NS_VMS, NS_FRAMES
 #   NS_TOL     relative tolerance of the linear solvers (1e-10)
 #   NS_MESH    a .msh file in meshes/ (or a full path) made with meshes/make_mesh.jl; it must be
-#              made with the same NS_HC, NS_HF, NS_DSUR as the run
+#              made with the same NS_HC, NS_HF, NS_DSUR, NS_HW, NS_DB as the run
 #   NS_SOLVERS split (default): BiCGSTAB(l) + Jacobi for the predictor (and for the pressure
 #              correction with the shift), CG + Jacobi for the others | default: the target's
 #              own (LU on Julia)
@@ -122,6 +128,8 @@ const RE    = envf("NS_RE", 100.0)
 const NU    = UB * LREF / RE
 const HC    = envf("NS_HC", 0.015)
 const HF    = envf("NS_HF", 0.25)
+const HW    = envf("NS_HW", 0.0)                  # element size in the wake band (0: 4 hc)
+const DB    = envf("NS_DB", 0.0)                  # thickness of the layer of size hc around the cylinder (0: half the surrogate radius)
 const T_END = envf("NS_T", 100.0)
 const XIN, XREAR = 0.0, CX + RSUR                # inlet, rear point of the surrogate circle (both at y = CY)
 inflow(x, y, t) = ramp(t) * 4 * UB * y * (HCH - y) / HCH^2
@@ -137,7 +145,7 @@ const VMS    = envf("NS_VMS", 1.0)
 const CI     = envf("NS_CI", 36.0)
 const TOL    = envf("NS_TOL", 1e-10)  # relative tolerance of the linear solvers
 const CB     = envf("NS_CB", 16.0)   # penalty constant; 4 oscillates at the cylinder at Re = 100 (Example 23)
-const PASSES = envi("NS_PASSES", 2); PASSES in (1, 2) || error("NS_PASSES must be 1 or 2")
+const PASSES = envi("NS_PASSES", 2); PASSES >= 1 || error("NS_PASSES must be 1 or more")
 const DT_ASK = envf("NS_DT", 0.5 * HC / UB)
 const NSTEPS = ceil(Int, T_END / DT_ASK - 1e-9)
 const DT     = T_END / NSTEPS
@@ -152,7 +160,8 @@ ctx = init_finch("nssbm2d"; verbose = false,
 const MESHFILE = get(ENV, "NS_MESH", "")
 if isempty(MESHFILE)
     geo = read(joinpath(@__DIR__, "meshes", "cylinder.geo"), String)
-    geo = replace(geo, r"^hc = [^;]*;"m => "hc = $HC;", r"^hf = [^;]*;"m => "hf = $HF;", r"^rs = [^;]*;"m => "rs = $RSUR;")
+    geo = replace(geo, r"^hc = [^;]*;"m => "hc = $HC;", r"^hf = [^;]*;"m => "hf = $HF;", r"^rs = [^;]*;"m => "rs = $RSUR;",
+                  r"^hw = [^;]*;"m => "hw = $HW;", r"^db = [^;]*;"m => "db = $DB;")
     const GEO = joinpath(OUT_DIR, "cylinder.geo")
     write(GEO, geo)
     mesh(GEO)
@@ -176,12 +185,13 @@ pbar = variable("pbar")                       # coarse pressure
 pbo  = variable("pbo")                        # coarse pressure of the previous time step
 p    = variable("p")                          # pressure, coarse + fine scale
 po   = variable("po")                         # p of the previous time step (momentum predictor)
+dw   = variable("dw")                         # weak divergence of the full velocity (output only)
 test_symbol("v")
 
 for f in (u, uo, uoo, w, wo, woo, a, ut, gph)
     initial(f, [0.0 for i in 1:D])            # from rest
 end
-for f in (phat, pbar, pbo, p, po)
+for f in (phat, pbar, pbo, p, po, dw)
     initial(f, 0.0)
 end
 
@@ -194,6 +204,7 @@ end
 # strong Dirichlet value of the pressure correction (outlet)
 for b in BIDS
     PD[b] === nothing || boundary(phat, b, BC_DIRICHLET, PD[b])
+    PD[b] === nothing || boundary(dw, b, BC_DIRICHLET, 0.0)     # the test functions of the pressure equation
 end
 
 # theta coefficients (dimensional form: density 1, viscosity nu)
@@ -320,37 +331,59 @@ weak_form(u, f_u)
 # step 8: pressure for the momentum predictor, coarse pressure plus the fine scale -tau^p R^p
 weak_form(p, "p*v - pbar*v + $TAUP*$RP*v")
 
+# weak divergence of the full velocity U = ut + ut' + uhat (ut' = -tau^u R^u, uhat = -th24/alpha
+# grad(phat)), for the output: (dw, q) = th11 (div U, q) for every test function q of the
+# pressure equation (q = 0 at the outlet). grad(phat) and tau^u R^u are discontinuous between
+# the elements, so the inner product is taken in the integrated form, -(U, grad q) plus the
+# surface terms: the left-hand side of the pressure equation with the computed phat. It is
+# zero up to the tolerance of the linear solver.
+f_dw = "dw*v - th11*$IALPHA*dot(grad(phat), grad(v)) + th11*dot(ut, grad(v))" *
+       " - th11*$TAU*" * sumi(i -> resid(i, "ut") * "*grad(v)[$i]")
+for b in BIDS
+    PD[b] === nothing || continue
+    global f_dw *= " - th11*" * ndot("ut") * "*v*ds($b)"
+    if SBM && b == BODY
+        global f_dw *= " - th11*$IALPHA*$NSNP*" * sumij((i, k) -> "grad(gph)[$i, $k]*dsb[$k]*npb[$i]") * "*v*ds($b)" *
+            " + th11*$IALPHA*" * sumi(i -> "grad(phat)[$i]*(normal[$i] - $NSNP*npb[$i])") * "*v*ds($b)"
+    end
+end
+weak_form(dw, f_dw)
+
 const SOLVERS = get(ENV, "NS_SOLVERS", "split"); SOLVERS in ("default", "split") || error("NS_SOLVERS must be default or split")
 if SOLVERS == "split"
     # the shifted terms make the pressure matrix unsymmetric: BiCGSTAB(l) for phat with the shift
     spl(m) = linear_solver(method = m, preconditioner = :jacobi, tol = TOL, max_iter = envi("NS_MAXIT", 5000))
     s_ut, s_w, s_ph = with(ut; linear = spl(:bicgstabl)), with(w; linear = spl(:cg)), with(phat; linear = spl(SBM ? :bicgstabl : :cg))
     s_gph, s_u, s_p = with(gph; linear = spl(:cg)), with(u; linear = spl(:cg)), with(p; linear = spl(:cg))
+    s_dw = with(dw; linear = spl(:cg))
 else
-    s_ut, s_w, s_ph, s_gph, s_u, s_p = ut, w, phat, gph, u, p
+    s_ut, s_w, s_ph, s_gph, s_u, s_p, s_dw = ut, w, phat, gph, u, p, dw
 end
-# steps 2 to 8 of the note: one pass
-pass() = (s_ut, s_w, s_ph, s_gph, s_u, update(pbar => "pbo + phat"), s_p)
+# steps 2 to 8 of the note: one pass. In the last pass the weak divergence is taken right after
+# the pressure correction, with the fields that equation was solved with.
+pass(last = false) = (s_ut, s_w, s_ph, (last ? (s_dw,) : ())..., s_gph, s_u, update(pbar => "pbo + phat"), s_p)
 # force of the fluid on the cylinder: F_i = -int (sigma n)_i ds, sigma = -p I + nu (grad u + grad u^T),
 # on the surrogate circle, n its outward normal of the fluid domain (into the cylinder)
 force(i) = "-(-p*normal[$i] + th23*" * sumi(j -> "(grad(u)[$i, $j] + grad(u)[$j, $i])*normal[$j]") * ")*ds($BODY)"
 # second pass: the convecting velocity is the full velocity of the first pass
-second = PASSES == 2 ? (update(a => comps(i -> "u[$i] + w[$i]")), pass()...) : ()
+later(k) = (update(a => comps(i -> "u[$i] + w[$i]")), pass(k == PASSES)...)
+second = Tuple(e for k in 2:PASSES for e in later(k))
 step_schedule(update(uoo => comps(i -> "uo[$i]")), update(uo => comps(i -> "u[$i]")),
               update(woo => comps(i -> "wo[$i]")), update(wo => comps(i -> "w[$i]")),
               update(pbo => "pbar"), update(po => "p"),
               update(a => comps(i -> "gam1*(uo[$i] + wo[$i]) + gam2*(uoo[$i] + woo[$i])")),   # step 1
-              pass()...,
+              pass(PASSES == 1)...,
               second...,
               monitor("kinetic", "0.5*dot(u, u)"),
               monitor("div2",    sumi(j -> "grad(u)[$j, $j]") * "*" * sumi(j -> "grad(u)[$j, $j]")),
               monitor("du2",     sumi(i -> "(u[$i] - uo[$i])*(u[$i] - uo[$i])")),
               monitor("fx", force(1)),
-              monitor("fy", force(2)))
+              monitor("fy", force(2)),
+              monitor("divw2",   "dw*dw"))
 
 println("cylinder: Re = $RE, Ub = $UB, nu = $NU, true diameter = $LREF, surrogate diameter = $DSUR, centre = ($CX, $CY), " *
         "cylinder: $(SBM ? "shifted boundary method" : "Nitsche on the surrogate circle (no shift)"), " *
-        "hc = $HC, hf = $HF, nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
+        "hc = $HC, hf = $HF, hw = $(HW == 0 ? 4 * HC : HW), db = $(DB == 0 ? 0.5 * RSUR : DB), nodes = $(ctx.grid.nnodes), triangles = $(ctx.grid.nel), " *
         "dt = $DT, steps = $NSTEPS, T = $T_END, ramp = $RAMP, s = $S_CONV, BDF$BDF, extrapolation order $EXTRAP, " *
         "vms = $VMS, C_I = $CI, C_b = $CB, passes per time step = $PASSES, strong predicted and corrected velocity on $(join((BNAME[b] for b in STRONG), ", ")), strong pressure correction at the outlet, solvers = $SOLVERS, tol = $TOL")
 t0 = time()
@@ -367,20 +400,23 @@ P  = fields["p"]
 write_timeseries(OUT_DIR, "ux", [x y], UX)
 write_timeseries(OUT_DIR, "uy", [x y], UY)
 write_timeseries(OUT_DIR, "p", [x y], P)
+write_timeseries(OUT_DIR, "divw", [x y], fields["dw"])    # weak divergence, nodal field
 write_snapshot_times(OUT_DIR, times)
 writedlm(joinpath(OUT_DIR, "elements.csv"), permutedims(ctx.grid.loc2glb), ',')   # triangles: three node numbers per row
 
 # forces.csv: t, drag coefficient, lift coefficient (c = 2 F/(U^2 L))
-# history.csv: t, kinetic energy, ||div u||_2, ||u - u^o||_2/dt
+# history.csv: t, kinetic energy, ||div u||_2 (strong: div u inside the elements), ||u - u^o||_2/dt,
+#              ||dw||_2 (weak divergence of the full velocity, the nodal field dw)
 mon = readdlm(joinpath(PROJ_DIR, "results", "monitors.csv"), ',', skipstart = 1)
 t_m = mon[:, 2]
-ke, div2, du2, fx, fy = (mon[:, k] for k in 3:7)
+ke, div2, du2, fx, fy, divw2 = (mon[:, k] for k in 3:8)
 cd_ = 2 .* fx ./ (UB^2 * LREF); cl = 2 .* fy ./ (UB^2 * LREF)
 writedlm(joinpath(OUT_DIR, "forces.csv"), [t_m cd_ cl], ',')
-writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT], ',')
+writedlm(joinpath(OUT_DIR, "history.csv"), [t_m ke sqrt.(div2) sqrt.(du2) ./ DT sqrt.(divw2)], ',')
 node_at(xp, yp) = argmin((x .- xp) .^ 2 .+ (y .- yp) .^ 2)
 println("kinetic energy at the end = ", ke[end])
-println("||div u||_2 at the end = ", sqrt(div2[end]))
+println("strong divergence ||div u||_2 at the end = ", sqrt(div2[end]), "; weak divergence of the full velocity ||dw||_2 at the end = ", sqrt(divw2[end]))
+println("second half of the run: largest strong divergence = ", maximum(sqrt.(div2[t_m .>= 0.5 * T_END])), ", largest weak divergence = ", maximum(sqrt.(divw2[t_m .>= 0.5 * T_END])))
 println("||du/dt||_2 at the end = ", sqrt(du2[end]) / DT)
 println("max |u| at the end = ", maximum(sqrt.(UX[:, end] .^ 2 .+ UY[:, end] .^ 2)))
 # velocity on the nodes of the surrogate circle: not zero with the shift (the fluid moves there)

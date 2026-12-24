@@ -5,10 +5,15 @@
 // than the true cylinder (radius 0.5). The boundary "Cylinder" is the surrogate boundary.
 // Finch reads this file directly: mesh("cylinder.geo") lets Gmsh mesh it with triangles.
 // The physical curves are the Finch boundaries: Inlet, Outlet, Walls, Cylinder.
-// main.jl replaces the numbers hc, hf and rs (NS_HC, NS_HF, NS_DSUR/2) before meshing.
+// main.jl replaces the numbers hc, hf, rs, hw and db (NS_HC, NS_HF, NS_DSUR/2, NS_HW, NS_DB)
+// before meshing.
 hc = 0.015;    // element size on the cylinder
 hf = 0.25;     // element size far from the cylinder
 rs = 0.55;     // radius of the surrogate circle (the hole in the mesh)
+hw = 0;        // element size in the wake band (0: 4 hc)
+db = 0;        // thickness of the layer of size hc around the cylinder (0: 0.5 rs)
+If (hw == 0) hw = 4*hc; EndIf
+If (db == 0) db = 0.5*rs; EndIf
 
 xi = 0; xo = 20; H = 5; cx = 3; cy = 2.5; r = rs;
 
@@ -35,12 +40,12 @@ Curve Loop(1) = {1, 2, 3, 4};
 Curve Loop(2) = {5, 6, 7, 8};
 Plane Surface(1) = {1, 2};
 
-// element size: hc up to 0.5 r from the cylinder, growing to hf at 4 r;
-// a band of size 4 hc behind the cylinder (15 D long, 3 D high) for the wake
+// element size: hc up to the distance db from the cylinder, growing to hf at 4 r;
+// a band of size hw behind the cylinder (15 D long, 3 D high) for the wake
 Field[1] = Distance; Field[1].CurvesList = {5, 6, 7, 8}; Field[1].Sampling = 100;
 Field[2] = Threshold; Field[2].InField = 1;
-Field[2].SizeMin = hc; Field[2].SizeMax = hf; Field[2].DistMin = 0.5*r; Field[2].DistMax = 4*r;
-Field[3] = Box; Field[3].VIn = 4*hc; Field[3].VOut = hf;
+Field[2].SizeMin = hc; Field[2].SizeMax = hf; Field[2].DistMin = db; Field[2].DistMax = 4*r;
+Field[3] = Box; Field[3].VIn = hw; Field[3].VOut = hf;
 Field[3].XMin = cx; Field[3].XMax = cx + 30*r; Field[3].YMin = cy - 3*r; Field[3].YMax = cy + 3*r;
 Field[3].Thickness = 4*r;
 Field[4] = Min; Field[4].FieldsList = {2, 3};
