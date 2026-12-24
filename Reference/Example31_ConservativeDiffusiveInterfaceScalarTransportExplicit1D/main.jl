@@ -50,7 +50,7 @@
 # Continuous Galerkin, linear elements. Run with ./run.sh (Julia 1.12).
 #==============================================================================#
 
-include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
+include(joinpath(@__DIR__, "..", "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
 # CSV results go to output/; Finch's generated project (and its raw results)
 # to output/finch/

@@ -1,18 +1,20 @@
 #!/bin/bash
-# One example (and case) on NOVA, as a SLURM job, then the regression check.
+# One example (and case) on NOVA, as a SLURM job.
 # Submit from the repository root on NOVA, one job per (example, case):
 #
 #     sbatch --chdir=Example6_ConservativeDiffusiveInterfaceExplicit2D --job-name=ex6_zalesak \
-#            --export=ALL,CDI_CASE=zalesak,REF=Example6_ConservativeDiffusiveInterfaceExplicit2D_zalesak.txt,LOG=output/zalesak/runlog.txt \
+#            --export=ALL,CDI_CASE=zalesak,LOG=output/zalesak/runlog.txt \
 #            ../tools/nova_run.sh
 #
-# tools/nova_submit_all.sh submits every verification run. Variables (all
-# through --export): CDI_CASE (empty for single-case examples), REF (file in
-# regression/), LOG (the run log relative to the example folder), CDI_NEL etc.
+# tools/nova_submit_all.sh submits every case. Variables (all
+# through --export): CDI_CASE (empty for single-case examples), LOG (the run
+# log relative to the example folder), REF (optional: an earlier run log to
+# compare with, path relative to the example folder), CDI_NEL etc.
 # as the example reads them, FINCH_TARGET (default julia; mlir_cuda needs a
 # GPU node: --gres=gpu:a100:1 and the cuda module), CLEAN_FINCH=1 (delete the raw solver
 # output of a successful run, needs CDI_OUTDIR). The job log nova_<jobid>.txt
-# stays in the example folder; it ends with the comparer's verdict.
+# stays in the example folder; it ends with the summary lines of the run (and
+# the comparer's verdict when REF is set).
 
 #SBATCH --time=08:00:00
 #SBATCH --nodes=1
@@ -58,8 +60,8 @@ fi
 echo "--- summary lines of $LOG"
 grep -v -E '^\[|^ *@|^\s*$|Precompil|✓|Finch\]|^ [├└─ ]|^─|Finch has completed|dependenc|precompiled' "$LOG" | tail -20
 if [ -n "$REF" ]; then
-    echo "--- regression check against regression/$REF (rtol ${RTOL:-1e-8}, atol ${ATOL:-1e-12})"
-    python3 ../tools/compare_runlog.py --rtol "${RTOL:-1e-8}" --atol "${ATOL:-1e-12}" "../regression/$REF" "$LOG"
+    echo "--- check against $REF (rtol ${RTOL:-1e-8}, atol ${ATOL:-1e-12})"
+    python3 ../tools/compare_runlog.py --rtol "${RTOL:-1e-8}" --atol "${ATOL:-1e-12}" "$REF" "$LOG"
     echo "compare exit $?"
 fi
 date

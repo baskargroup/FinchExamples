@@ -4,9 +4,10 @@ Example problems solved with Finch, a Julia finite element package. The
 examples use Finch V2 (`budvinchathura/Finch-V2`, branch `dev`, commit
 `172f4fb`, 2026-11-06). Every example is one script that runs on the CPU with
 Finch's Julia target (the reference) or, with `FINCH_TARGET=mlir_cuda`, on an
-NVIDIA GPU through Finch's MLIR/IREE target (see Run). The folders in
-`Reference/` still use the original [Finch](https://paralab.github.io/Finch/dev/)
-through `Finch_patched/`.
+NVIDIA GPU through Finch's MLIR/IREE target (see Run). The folders
+`Reference/Example10_...` to `Example16_...` were written for the original
+[Finch](https://paralab.github.io/Finch/dev/) (see the end of this file);
+`Reference/Example31_...` and `Example32_...` use Finch V2.
 
 ## Examples
 
@@ -22,8 +23,6 @@ through `Finch_patched/`.
 | `Example8_ConservativeDiffusiveInterfaceImplicit2D` | CDI, semi-implicit, 2D; sharpening-term study | `circle`, `zalesak`, `sheardrop` |
 | `Example21_NavierStokesConservativeDiffusiveInterfaceExplicit2D` | Navier-Stokes + CDI, explicit incremental projection | `A` drop advection, `B` static drop, `C` rising bubble (Hysing TC1), `D` dam break (Martin and Moyce), `E` falling drop |
 | `Example22_NavierStokesProjectionLinearizedVMS2D` | Navier-Stokes, projection method with a linearized convective term (BDF2, extrapolated convecting velocity), VMS stabilization, weak (Nitsche) Dirichlet walls | `cavity` lid-driven cavity, Re = 100 (Ghia et al.), `channel` plane Poiseuille flow with a pressure outlet, `tgv` periodic Taylor-Green vortex, `tgv3d` 3D Taylor-Green vortex (hexahedra) |
-| `Example31_ConservativeDiffusiveInterfaceScalarTransportExplicit1D` | CDI with dissolved-gas transport, explicit: a gas column grows in a supersaturated liquid (Qiu and Mani) | |
-| `Example32_ConservativeDiffusiveInterfaceScalarTransportExplicit2D` | CDI with dissolved-gas transport, explicit, 2D | `bubbles` (seeded bubbles in a supersaturated liquid, u = 0), `electrode` (bubbles on a gas-producing electrode, expansion flow) |
 | `Reference/Example10_ConservativeDiffusiveInterfaceImplicitLagged1D` | as Example 7 with the sharpening term fully lagged | |
 | `Reference/Example11_ConservativeDiffusiveInterfaceImplicitLagged2D` | as Example 8 (circle) with the sharpening term fully lagged | |
 | `Reference/Example12_ConservativeDiffusiveInterfaceVMS1D` | as Example 7 with VMS stabilization (residual-based, tau from the derivation) | |
@@ -31,9 +30,12 @@ through `Finch_patched/`.
 | `Reference/Example14_ConservativeDiffusiveInterfaceImplicitNewton1D` | as Example 7 with the sharpening term linearized by Newton's method | |
 | `Reference/Example15_ConservativeDiffusiveInterfaceImplicitNewton2D` | as Example 8 (circle) with the sharpening term linearized by Newton's method | |
 | `Reference/Example16_ConservativeDiffusiveInterfaceVMSZalesak2D` | as Example 6 (zalesak) with the three VMS stabilization terms (flow and sharpening velocity) | |
+| `Reference/Example31_ConservativeDiffusiveInterfaceScalarTransportExplicit1D` | CDI with dissolved-gas transport, explicit: a gas column grows in a supersaturated liquid (Qiu and Mani) | |
+| `Reference/Example32_ConservativeDiffusiveInterfaceScalarTransportExplicit2D` | CDI with dissolved-gas transport, explicit, 2D | `bubbles` (seeded bubbles in a supersaturated liquid, u = 0), `electrode` (bubbles on a gas-producing electrode, expansion flow) |
 
 The numbers leave room in each family: 1-8 are the scalar and CDI transport
-examples, 21- Navier-Stokes + CDI, 31- CDI with dissolved gas. Examples that
+examples, 21- Navier-Stokes + CDI, 31- CDI with dissolved gas (now in
+`Reference/`). Examples that
 solve the same equation with the same scheme on different test problems are
 one script with a case switch, as Example 21 always was. Before 2026-11-08 the
 cases were separate examples:
@@ -45,13 +47,14 @@ cases were separate examples:
 | 9 | 7 |
 | 10, 11, 12 | 8 (`circle`, `zalesak`, `sheardrop`) |
 | 13 (interface normal FD vs FEM) | removed; it was made for a presentation and its figures live in the slide decks |
-| 14 | 31 |
-| 15, 16 | 32 (`bubbles`, `electrode`) |
+| 14 | Reference 31 |
+| 15, 16 | Reference 32 (`bubbles`, `electrode`) |
 | 17 | 21 |
 
-The folders in `Reference/` (numbered 10-16 there, a numbering of their own that
-overlaps the main examples) are earlier variants kept for reference; they are not
-being worked on at present. Below, "Reference N" means `Reference/ExampleN_...`.
+The folders in `Reference/` are kept for reference; they are not being worked on
+at present. 10-16 there are earlier variants (a numbering of their own that
+overlaps the main examples); 31 and 32, CDI with dissolved gas, were moved there
+on 2026-12-23. Below, "Reference N" means `Reference/ExampleN_...`.
 
 Each folder contains `main.jl` (the Finch script), `run.sh`, `matlabscripts/`
 (figure scripts) and `output/` (results; not committed; one subfolder per case
@@ -125,7 +128,7 @@ results in `output/paper_512/`: explicit about 4 hours (71,680 steps, L1
 `paper512_zalesak.sh` (Example 6) does the same for Zalesak's disk: explicit,
 about 4 hours (79,616 steps, L1 7.9e-4, phi stays in [0, 1]).
 
-Example 31 adds a second unknown, the dissolved gas concentration c, to the
+Reference 31 adds a second unknown, the dissolved gas concentration c, to the
 explicit phase field of Example 5. Gas crossing the interface at the rate
 J = alpha/tau max(0, c - csat(1 - alpha)) expands the column. One step is a
 `step_schedule`: update J; solve psi_xx = theta15 J (psi = 0 at both ends) for
@@ -141,10 +144,10 @@ by a nucleation threshold, J = 0 where alpha <= 0.01 (CDI_AMIN, default 0.01;
 0 is the note's model): alpha ahead of the column stays below 1e-9 and the
 column edges move by 6e-4, to [0.2946, 0.7054].
 
-Example 32 `bubbles` is the 2D case of the same note: five bubbles (radii 0.08,
+Reference 32 `bubbles` is the 2D case of the same note: five bubbles (radii 0.08,
 0.06, 0.04 isolated, and a pair of 0.06 with a 0.06 gap) in [0, 1]^2, alpha = 0
 and c = 3 csat on the boundary, u = 0, tau = 0.5, D = 0.01. The normal is the
-nodal one, and J has the nucleation threshold of Example 31. On 100 x 100 to
+nodal one, and J has the nucleation threshold of Reference 31. On 100 x 100 to
 t = 1.5 (110 s) the volume balance closes to 5e-6 and alpha stays in [0, 1];
 the radii roughly double, and the pair merges at t ~ 1 and then joins bubble
 B. With u = 0 no liquid is displaced, so the dissolved gas of the liquid the
@@ -154,7 +157,7 @@ t = 1.5 is about as far as this case goes: past it gas is created inside
 bubbles already at alpha = 1, alpha exceeds 1 and the explicit step blows up
 near t = 2.2. The default 200 x 200 run takes about 40-50 minutes.
 
-Example 32 `electrode` puts nucleation sites (half discs) on a gas-producing
+Reference 32 `electrode` puts nucleation sites (half discs) on a gas-producing
 electrode: the bottom wall injects dissolved gas at a constant rate, the
 liquid starts saturated, the sides are periodic and the top is saturated
 liquid. The velocity is the expansion flow u = grad(psi), lap(psi) = theta15 J,
@@ -275,14 +278,13 @@ On ISU's Nova cluster the repository is a git clone at
 `/work/mech-ai/suresh/projects/FinchExamples` (commit and push here, `git pull`
 there; `NOVA_SSH_SETUP_MAC.md` describes the login and the Finch set-up under
 `/work/mech-ai/suresh/packages`). `tools/nova_run.sh` runs one example and case
-as a SLURM job and ends with the regression check; `tools/nova_submit_all.sh`,
+as a SLURM job; `tools/nova_submit_all.sh`,
 run from the repository root, submits every case once (it skips names already
 queued) and prints the queue. Each job writes `nova_<jobid>.txt` in its example
-folder; its last lines are the comparer's verdict (`OK (...)` and `compare exit 0`
-mean the case reproduces its reference). One case by hand:
+folder; its last lines are the summary lines of the run. One case by hand:
 
     sbatch --chdir=Example6_ConservativeDiffusiveInterfaceExplicit2D --job-name=Example6_zalesak \
-      --export=ALL,CDI_CASE=zalesak,REF=Example6_ConservativeDiffusiveInterfaceExplicit2D_zalesak.txt,LOG=output/zalesak/runlog.txt \
+      --export=ALL,CDI_CASE=zalesak,LOG=output/zalesak/runlog.txt \
       "$(pwd)/tools/nova_run.sh"
 
 For `FINCH_TARGET=mlir_cuda` add `--gres=gpu:a100:1` (the job script loads the
@@ -290,36 +292,40 @@ cmake, ninja and cuda modules itself). CPU run times on Nova are about three
 times the laptop's (Example 6 `zalesak` 143 min, `sheardrop` 98 min, `circle`
 35 min; Example 21 case E 99 min).
 
-## Reference numbers
+## Comparing two runs
 
-`regression/` holds the summary lines each example printed when it was last
-verified, and `tools/compare_runlog.py REF NEW` checks a new `runlog.txt`
-against them (relative tolerance 1e-8 on the scale of each line, absolute
-1e-12). After any change to a script or to Finch:
+`tools/compare_runlog.py REF NEW` compares the summary lines of two run logs
+(relative tolerance 1e-8 on the scale of each line, absolute 1e-12). To check a
+change to a script or to Finch, keep the `runlog.txt` of a run made before the
+change and compare the new one with it:
 
-    ./run.sh && python3 ../tools/compare_runlog.py ../regression/<reference>.txt output/runlog.txt
-    CDI_CASE=zalesak ./run.sh && python3 ../tools/compare_runlog.py ../regression/<reference>_zalesak.txt output/zalesak/runlog.txt
+    cp output/runlog.txt /tmp/before.txt
+    ./run.sh && python3 ../tools/compare_runlog.py /tmp/before.txt output/runlog.txt
 
-The references were taken on the Julia target; the MLIR target solves with
-BiCGSTAB instead of LU or CG, so its numbers agree to the solver tolerance,
-not to 1e-8. Across machines (laptop against Nova) the examples with many
-Krylov solves per step (21, 31, 32) agree to about 1e-7, so their checks use
-`--rtol 1e-6 --atol 1e-9`. `bash tools/test_compare_runlog.sh` and
+No reference logs are stored in the repository (the `regression/` folder was
+removed on 2026-12-23; it is in the git history). The MLIR target solves with
+BiCGSTAB instead of LU or CG, so its numbers agree with the Julia target's to
+the solver tolerance, not to 1e-8. Across machines (laptop against Nova) the
+examples with many Krylov solves per step (21, References 31 and 32) agree to
+about 1e-7; use `--rtol 1e-6 --atol 1e-9` there. On Nova, `REF=<run log>` in
+the `--export` list of a job makes `tools/nova_run.sh` do the comparison at the
+end. `bash tools/test_compare_runlog.sh` and
 `julia +1.12 --project=$HOME/Packages/Finch-V2 tools/test_common.jl` test the
 tools themselves.
 
 ## The Reference examples and `Finch_patched/`
 
-The folders in `Reference/` run on the original Finch, which is not installed as
-a Julia package: the repository carries its own copy, upstream
+`Reference/Example10_...` to `Example16_...` run on the original Finch, not on
+Finch V2. They used the repository's own copy, `Finch_patched/`: upstream
 [`paralab/Finch`](https://github.com/paralab/Finch) at commit `defa03c` plus eight
-fixes to the FEM boundary-integral code generation. `Finch_patched/PATCHES.md`
-lists every change, how it was verified, and what remains unfixed. Finch is MIT
-licensed; its license is included. To run a Reference example, install that copy
-once (`cd Finch_patched; julia --project=. -e 'using Pkg; Pkg.instantiate()'`,
-Julia 1.13) and use its `run.sh`; `FINCH_DIR=/path/to/Finch ./run.sh` runs against
-another checkout. Reference 13 is the slow one: about an hour on a laptop (see its
-`notes/notes_cost.md`).
+fixes to the FEM boundary-integral code generation (`PATCHES.md` in that folder
+lists them). The folder was removed on 2026-12-23, so these seven examples do
+not run as they are. To run one, bring the folder back from the git history
+(`git checkout 109db5f -- Finch_patched`), install it once
+(`cd Finch_patched; julia --project=. -e 'using Pkg; Pkg.instantiate()'`,
+Julia 1.13) and use the example's `run.sh`; `FINCH_DIR=/path/to/Finch ./run.sh`
+runs against another checkout. Reference 13 is the slow one: about an hour on a
+laptop (see its `notes/notes_cost.md`).
 
 ## Housekeeping
 

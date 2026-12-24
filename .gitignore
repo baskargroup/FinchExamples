@@ -1,15 +1,12 @@
-.DS_Store 
+.DS_Store
 
 # Presentation work, kept local
 Slides/
 
-# Reference paper (copyrighted) and local Claude Code settings, kept local
-/cdi_Mirjalili.pdf
+# Reference papers (copyrighted) and local Claude Code settings, kept local
+Example23_NavierStokesProjectionLinearizedVMSGMSH/*.pdf
 /.claude/
-
-# Literature search notes and reports, kept local
-/reports/
-/research_notes/
 
 # Mesh files made with meshes/make_mesh.jl (large; they are made again from the .geo files)
 Example23_NavierStokesProjectionLinearizedVMSGMSH/meshes/*.msh
+Example24_NavierStokesProjectionLinearizedVMSSBM/meshes/*.msh

@@ -52,11 +52,11 @@
 #
 # Continuous Galerkin, linear quadrilaterals. Run with ./run.sh (Julia 1.12);
 # the target (CPU Julia, or MLIR on the CPU/GPU) is chosen by FINCH_TARGET, see
-# ../common.jl. CDI_NEL and CDI_T override the mesh and the final time, CDI_AMIN
+# ../../common.jl. CDI_NEL and CDI_T override the mesh and the final time, CDI_AMIN
 # the threshold, CDI_OUTDIR the output folder (default output/<case>/).
 #==============================================================================#
 
-include(joinpath(@__DIR__, "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
+include(joinpath(@__DIR__, "..", "..", "common.jl"))   # Finch, FINCH_TARGET switch, helpers
 
 const CASE = get(ENV, "CDI_CASE", "bubbles")
 CASE in ("bubbles", "electrode") || error("CDI_CASE must be bubbles or electrode, got \"$CASE\"")
