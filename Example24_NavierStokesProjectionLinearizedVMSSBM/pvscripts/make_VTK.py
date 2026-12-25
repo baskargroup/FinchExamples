@@ -1,7 +1,7 @@
 # Writes the snapshots of a run as VTK files for ParaView.
 # Usage (from this folder):  python3 make_VTK.py <run_name>      (default: cylinder)
 # Reads ../output/<run_name>/{ux,uy,p}_timeseries.csv (x, y, then one column per snapshot),
-# elements.csv (three node numbers per triangle) and snapshot_times.csv.
+# elements.csv (the node numbers of each element: 3 for triangles, 4 for rectangles) and snapshot_times.csv.
 # Writes ../output/<run_name>/vtk/fields_<k>.vtu and ../output/<run_name>/fields.pvd.
 # Open fields.pvd in ParaView: it holds all snapshots with their times.
 # A run that is still going (no csv files yet): the snapshots written so far are read from the
@@ -28,9 +28,15 @@ else:
         b = open(path, "rb").read()
         return struct.unpack(f"<{len(b) // struct.calcsize(fmt)}{fmt}", b)
     xy = raw(os.path.join(out, "finch", "data", "grid_nodes.bin"), "d")          # 2 x nodes
-    l2g = raw(os.path.join(out, "finch", "data", "grid_loc2glb.bin"), "i")       # 3 x triangles
+    l2g = raw(os.path.join(out, "finch", "data", "grid_loc2glb.bin"), "i")       # nodes per element x elements
     nn = len(xy) // 2
-    tri = [l2g[3 * k: 3 * k + 3] for k in range(len(l2g) // 3)]
+    import math
+    man = open(os.path.join(out, "finch", "data", "manifest.json")).read()
+    npe = len(l2g) // int(re.search(r'"nel"\s*:\s*(\d+)', man).group(1))      # 3: triangles, 4: rectangles
+    def around(e):                                             # the nodes in order around the element
+        cx = sum(xy[2 * (k - 1)] for k in e) / len(e); cy = sum(xy[2 * (k - 1) + 1] for k in e) / len(e)
+        return sorted(e, key=lambda k: math.atan2(xy[2 * (k - 1) + 1] - cy, xy[2 * (k - 1)] - cx))
+    tri = [around(l2g[npe * k: npe * k + npe]) for k in range(len(l2g) // npe)]
     res = os.path.join(out, "finch", "results")
     tstep = {}
     for r in table(os.path.join("finch", "results", "monitors.csv"))[1:]:
@@ -57,8 +63,9 @@ os.makedirs(os.path.join(out, "vtk"), exist_ok=True)
 
 points = "\n".join(f"{r[0]} {r[1]} 0" for r in ux)
 conn = "\n".join(" ".join(str(int(c) - 1) for c in r) for r in tri)
-offsets = " ".join(str(3 * (k + 1)) for k in range(ne))
-types = " ".join("5" for k in range(ne))                       # 5: triangle
+npe = len(tri[0])
+offsets = " ".join(str(npe * (k + 1)) for k in range(ne))
+types = " ".join("5" if npe == 3 else "9" for k in range(ne))  # 5: triangle, 9: quadrilateral
 
 for k in range(ns):
     c = k + 2                                                  # columns 0, 1 are x, y
@@ -103,4 +110,4 @@ with open(os.path.join(out, "fields.pvd"), "w") as f:
     for k, t in enumerate(times):
         f.write(f'<DataSet timestep="{t}" part="0" file="vtk/fields_{k:04d}.vtu"/>\n')
     f.write("</Collection>\n</VTKFile>\n")
-print(f"written: {os.path.normpath(os.path.join(out, 'fields.pvd'))}  ({ns} snapshots, {n} nodes, {ne} triangles)")
+print(f"written: {os.path.normpath(os.path.join(out, 'fields.pvd'))}  ({ns} snapshots, {n} nodes, {ne} elements)")
